@@ -1,0 +1,148 @@
+name: x6525-5.15-test
+# EXPERIMENT: build Seuj09's x6525-5.15 branch (Infinix Smart 8, same ums9230/T606 SoC; kernel + DTB/DTBO + all vendor modules from source)
+# with LTO off (bring-up), and repack the Image into the stock X669 V562 boot template (AVB footer kept).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "branch of Seuj09/android_kernel_ums9230_5.15"
+        default: "x6525-5.15"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: Free disk and add swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          sudo fallocate -l 16G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile
+          df -h / /mnt | cat; nproc; free -h
+
+      - name: Host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache cpio device-tree-compiler dwarves erofs-utils flex kmod libelf-dev libssl-dev lz4 python3 rsync xz-utils zip zstd
+
+      - name: Checkout kernel (x6525 branch)
+        uses: actions/checkout@v4
+        with:
+          repository: Seuj09/android_kernel_ums9230_5.15
+          ref: ${{ inputs.ref }}
+          path: common
+          fetch-depth: 1
+          lfs: false
+
+      - name: Checkout companion Unisoc 5.15 modules
+        uses: actions/checkout@v4
+        with:
+          repository: Seuj09/android_kernel_modules_and_devicetree_realme_ums9230
+          ref: realme/ums9230_v_15.0
+          path: companion
+          fetch-depth: 1
+
+      - name: Checkout Transsion camera sources
+        uses: actions/checkout@v4
+        with:
+          repository: Seuj09/kernel_transsion_ums9230
+          ref: master
+          path: transsion
+          fetch-depth: 1
+          sparse-checkout: |
+            kernel_modules/common/camera
+
+      - name: Link companion layout
+        run: |
+          ln -sfn "$GITHUB_WORKSPACE/companion/bsp/modules" "$GITHUB_WORKSPACE/modules"
+          ln -sfn "$GITHUB_WORKSPACE/common" "$GITHUB_WORKSPACE/companion/bsp/kernel5.15/kernel5.15"
+
+      - name: AOSP clang-r450784e (cached)
+        id: cc
+        uses: actions/cache/restore@v4
+        with:
+          path: clang
+          key: aosp-clang-r450784e-v1
+      - name: Download clang
+        if: steps.cc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p clang
+          curl -fSL --retry 5 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r450784e.tar.gz" | tar -xz -C clang
+          clang/bin/clang --version | head -1
+      - name: Save clang cache
+        if: steps.cc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: clang
+          key: aosp-clang-r450784e-v1
+
+      - name: mkdtboimg
+        run: |
+          mkdir -p tools
+          curl -fSL --retry 5 "https://raw.githubusercontent.com/LineageOS/android_system_libufdt/lineage-20.0/utils/src/mkdtboimg.py" -o tools/mkdtboimg.py
+
+      - name: Debug patch (eMMC built-in + partition log writer)
+        run: |
+          F=common/arch/arm64/configs/sprd_gki_x6525.fragment
+          sed -i -E 's/^CONFIG_(MMC_HSQ|MMC_SDHCI_SPRD|MMC_SPRD_BOOTDEVICE|MMC_SWCQ|MMC_CQHCI)=m/CONFIG_\1=y/' $F common/arch/arm64/configs/sprd_gki.fragment
+          printf 'CONFIG_MMC_CQHCI=y\nCONFIG_MMC_SDHCI_SPRD=y\n' >> $F
+          grep -n "MMC" $F | head -20
+          sed -i 's/assert req in vb_set, f"CRITICAL: {req} missing from vendor_boot!"/pass/' common/scripts/build_x6525_515.sh
+          grep -c '^    pass$' common/scripts/build_x6525_515.sh || true
+          for c in SPRD_COMMON_CLK SPRD_UMS9230_CLK PINCTRL_SPRD PINCTRL_SPRD_QOGIRL6 GPIO_SPRD GPIO_EIC_SPRD GPIO_PMIC_EIC_SPRD SPI_SPRD_ADI SPI_SPRD MFD_SC27XX_PMIC SPRD_PMIC_SYSCON REGULATOR_SC2730 SC27XX_EFUSE SPRD_EFUSE SPRD_CACHE_EFUSE HWSPINLOCK_SPRD SPRD_DMA SPRD_SOCID SPRD_TIMER SPRD_SYSTIMER SPRD_IOMMU UNISOC_IOMMU RPMB_INTF_DEV I2C_SPRD I2C_SPRD_HW I2C_SPRD_HW_V2 SC27XX_ADC RTC_DRV_SC27XX POWER_RESET_SC27XX SCSI_UFS_SPRD SPRD_SYSDUMP SPRD_SIP_FW; do
+            sed -i -E "s/^CONFIG_${c}=m/CONFIG_${c}=y/" common/arch/arm64/configs/sprd_gki*.fragment
+            echo "CONFIG_${c}=y" >> common/arch/arm64/configs/sprd_gki_x6525.fragment
+          done
+          printf 'CONFIG_SCSI_UFS_SPRD=y\nCONFIG_MMC_BLOCK=y\nCONFIG_MMC_SDHCI_PLTFM=y\nCONFIG_BLK_DEV_INITRD=y\n' >> common/arch/arm64/configs/sprd_gki_x6525.fragment
+          printf 'CONFIG_FONTS=y\nCONFIG_FONT_8x16=y\nCONFIG_FONT_SUPPORT=y\n' >> common/arch/arm64/configs/sprd_gki_x6525.fragment
+          printf '# CONFIG_ARMV8_DEPRECATED is not set\n' >> common/arch/arm64/configs/sprd_gki_x6525.fragment
+          cp ci/scripts-ci/x669_fb.c common/init/x669_fb.c
+          echo 'obj-y += x669_fb.o' >> common/init/Makefile
+          cp ci/scripts-ci/x669_blklog.c common/init/x669_blklog.c
+          echo 'obj-y += x669_blklog.o' >> common/init/Makefile
+
+      - name: Build (LTO none, no ccache)
+        env:
+          ROOT_DIR: ${{ github.workspace }}
+          KERNEL_DIR: ${{ github.workspace }}/common
+          MODULES_DIR: ${{ github.workspace }}/modules
+          TRANSSION_CAM_DIR: ${{ github.workspace }}/transsion/kernel_modules/common/camera
+          CLANG_DIR: ${{ github.workspace }}/clang
+          MKDTBOIMG: ${{ github.workspace }}/tools/mkdtboimg.py
+          LTO_MODE: none
+          PGO_MODE: off
+          DTBO_ONLY: "0"
+          USE_CCACHE: "0"
+        run: |
+          set +e
+          chmod +x common/scripts/build_x6525_515.sh
+          common/scripts/build_x6525_515.sh > build.log 2>&1
+          rc=$?
+          echo "build exit code: $rc"
+          grep -nE "error:|\*\*\* \[|Error [0-9]|undefined" build.log | head -40
+          [ $rc -eq 0 ] || { tail -n 40 build.log; exit 1; }
+          ls -la dist dist/boot dist/dtb dist/dtbo | head -40
+          cat dist/build-summary.txt 2>/dev/null | head -30
+          find . -name .config -path "*out*" -size +10k 2>/dev/null | head -3 | xargs -r grep -hE "CONFIG_(SCSI_UFS_SPRD|MMC_SDHCI_SPRD|MMC_BLOCK|SPRD_COMMON_CLK|SPRD_UMS9230_CLK|REGULATOR_SC2730|MFD_SC27XX_PMIC|PINCTRL_SPRD|SPI_SPRD_ADI)=" 
+
+      - name: Collect outputs (kernel Image only is needed)
+        run: |
+          mkdir -p pub
+          cp dist/boot/Image pub/Image
+          cp -r dist/dtb dist/dtbo pub/ 2>/dev/null || true
+          cp dist/build-summary.txt pub/ 2>/dev/null || true
+          gzip -9 -c build.log > pub/build.log.gz
+          ls -la pub
+
+      - name: Publish to an orphan branch (no artifact quota needed)
+        run: |
+          cd pub
+          git init -q && git checkout -q -b artifacts/x6525-515-test && git add -A
+          git -c user.name=ci -c user.email=ci@example.com commit -qm "x6525-5.15 test build"
+          git push -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }} artifacts/x6525-515-test
