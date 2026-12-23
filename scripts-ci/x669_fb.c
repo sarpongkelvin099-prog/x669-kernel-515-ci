@@ -62,18 +62,40 @@ static void glyph(u8 *fb, int panel, int col, int row, unsigned char c)
 	}
 }
 
+#define BUFSZ  (256 * 1024)
+#define MAXL   4096
+#define TAIL   26   /* raw newest lines at the bottom */
+
+static const char *const kw[] = { "ufs", "scsi", "phy", "defer", "probe", "fail", "error", "unable",
+	"warn", "cannot", "timeout", "sdhci", "mmc", "regulator", "reset", "pinctrl", "pmic", "sc27",
+	"panic", "BUG", "Oops", "irmware", "Wait for", "init:", "Run /", "dev", "-2 ", "-19", "-22",
+	"-110", "-517", "sd ", "blk", NULL };
+
+static bool x_match(const char *l)
+{
+	int i;
+
+	if (strstr(l, "returned 0 after") || strstr(l, "] calling "))
+		return false;
+	for (i = 0; kw[i]; i++)
+		if (strstr(l, kw[i]))
+			return true;
+	return false;
+}
+
 static int x_fb_thread(void *arg)
 {
 	struct kmsg_dump_iter it;
 	u8 *fb;
 	bool wb = false;
-	char *buf = vzalloc(32768 + 1);
-	char *lines[LINES];
+	char *buf = vzalloc(BUFSZ + 1);
+	char **lines = vzalloc(sizeof(char *) * MAXL);
+	const char *view[LINES];
 	size_t len;
-	int n, r, c;
+	int n, r, c, i;
 	u32 seq = 0;
 
-	if (!buf)
+	if (!buf || !lines)
 		return 0;
 	fb = memremap(FB_PHYS, FB_SIZE, MEMREMAP_WB);
 	wb = true;
@@ -86,44 +108,48 @@ static int x_fb_thread(void *arg)
 	for (;;) {
 		char *p, *e;
 		char hdr[COLS + 1];
+		int nv = 0, nm = 0, tailn, skip;
+		u64 cv;
 
 		len = 0;
 		kmsg_dump_rewind(&it);
-		kmsg_dump_get_buffer(&it, false, buf, 32768, &len);
+		kmsg_dump_get_buffer(&it, false, buf, BUFSZ, &len);
 		buf[len] = 0;
-		/* split into lines, keep last LINES */
 		n = 0;
 		p = buf;
-		while (p < buf + len) {
+		while (p < buf + len && n < MAXL) {
 			e = strchr(p, '\n');
 			if (e)
 				*e = 0;
-			if (n < LINES) {
-				lines[n++] = p;
-			} else {
-				memmove(lines, lines + 1, sizeof(lines[0]) * (LINES - 1));
-				lines[LINES - 1] = p;
-			}
+			lines[n++] = p;
 			if (!e)
 				break;
 			p = e + 1;
 		}
+		/* bottom: raw newest TAIL lines; above: newest matching lines from before that */
+		tailn = n < TAIL ? n : TAIL;
+		{
+			const char *mm[LINES];
+
+			for (i = n - tailn - 1; i >= 0 && nm < LINES - TAIL - 1; i--)
+				if (x_match(lines[i]))
+					mm[nm++] = lines[i];
+			view[nv++] = "";                 /* row 0 = header */
+			for (i = nm - 1; i >= 0; i--)
+				view[nv++] = mm[i];
+			skip = LINES - nv - tailn;
+			while (skip-- > 0)
+				view[nv++] = "";
+			for (i = n - tailn; i < n; i++)
+				view[nv++] = lines[i];
+		}
+		asm volatile("mrs %0, cntvct_el0" : "=r"(cv));
+		snprintf(hdr, sizeof(hdr), "X669FB %u n=%d m=%d jif=%lu cnt=%llu cpu=%u", ++seq, n, nm,
+			 jiffies, cv >> 20, num_online_cpus());
+		view[0] = hdr;
 		for (r = 0; r < LINES; r++) {
-			const char *s;
-			int idx = r - (LINES - n);
+			const char *s = r < nv ? view[r] : "";
 
-			if (r == 0) {
-				{
-				u64 cv;
-
-				asm volatile("mrs %0, cntvct_el0" : "=r"(cv));
-				snprintf(hdr, sizeof(hdr), "X669FB %u n=%d jif=%lu cnt=%llu cpu=%u", ++seq, n,
-					 jiffies, cv >> 20, num_online_cpus());
-			}
-				s = hdr;
-			} else {
-				s = (idx >= 0 && idx < n) ? lines[idx] : "";
-			}
 			for (c = 0; c < COLS; c++) {
 				unsigned char ch = *s ? (unsigned char)*s++ : ' ';
 
@@ -134,7 +160,7 @@ static int x_fb_thread(void *arg)
 		}
 		if (wb)
 			dcache_clean_poc((unsigned long)fb, (unsigned long)fb + FB_SIZE);
-		x_spin_ms(400); /* pure counter spin: no timer irq, no scheduler */
+		x_spin_ms(400);
 	}
 	return 0;
 }
