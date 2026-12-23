@@ -18,6 +18,22 @@
 #define X_BLKS    128            /* 512 KiB window */
 #define X_BYTES   (X_BLKS * 4096)
 
+static void x_spin_ms(unsigned int ms)
+{
+	u64 f, t0;
+
+	asm volatile("mrs %0, cntfrq_el0" : "=r"(f));
+	asm volatile("mrs %0, cntvct_el0" : "=r"(t0));
+	for (;;) {
+		u64 c;
+
+		asm volatile("mrs %0, cntvct_el0" : "=r"(c));
+		if (c - t0 >= f / 1000 * ms)
+			break;
+		cpu_relax();
+	}
+}
+
 static struct block_device *x_find(void)
 {
 	int n, k;
@@ -65,7 +81,7 @@ static int x_thread(void *arg)
 	if (!buf)
 		return 0;
 	while (!(b = x_find()))
-		{ mdelay(500); cond_resched(); };
+		x_spin_ms(500);
 	pr_info("X669BLK: found %s, logging\n", X_LABEL);
 	set_blocksize(b, 4096);
 	for (;;) {
@@ -89,7 +105,7 @@ static int x_thread(void *arg)
 			sync_dirty_buffer(bh);
 			brelse(bh);
 		}
-		{ mdelay(1500); cond_resched(); };
+		x_spin_ms(1500);
 	}
 	return 0;
 }

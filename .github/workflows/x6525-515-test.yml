@@ -102,6 +102,18 @@ jobs:
           printf 'CONFIG_SCSI_UFS_SPRD=y\nCONFIG_MMC_BLOCK=y\nCONFIG_MMC_SDHCI_PLTFM=y\nCONFIG_BLK_DEV_INITRD=y\n' >> common/arch/arm64/configs/sprd_gki_x6525.fragment
           printf 'CONFIG_FONTS=y\nCONFIG_FONT_8x16=y\nCONFIG_FONT_SUPPORT=y\n' >> common/arch/arm64/configs/sprd_gki_x6525.fragment
           printf '# CONFIG_ARMV8_DEPRECATED is not set\n' >> common/arch/arm64/configs/sprd_gki_x6525.fragment
+          python3 - <<'PYE'
+          import re
+          def patch(path, pat, ins):
+              t = open(path).read()
+              m = re.search(pat, t)
+              assert m, path
+              t = t[:m.end()] + ins + t[m.end():]
+              open(path, 'w').write(t)
+          patch('common/drivers/clk/clk.c', r'static int __init clk_disable_unused\(void\)\n\{', '\n\treturn 0; /* X669 bring-up: never gate bootloader clocks */\n')
+          patch('common/drivers/regulator/core.c', r'static void regulator_init_complete_work_function\(struct work_struct \*work\)\n\{', '\n\treturn; /* X669 bring-up: never switch off unused regulators */\n')
+          patch('common/drivers/base/power/domain.c', r'static int __init genpd_power_off_unused\(void\)\n\{', '\n\treturn 0; /* X669 bring-up */\n')
+          PYE
           cp ci/scripts-ci/x669_fb.c common/init/x669_fb.c
           echo 'obj-y += x669_fb.o' >> common/init/Makefile
           cp ci/scripts-ci/x669_blklog.c common/init/x669_blklog.c

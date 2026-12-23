@@ -13,15 +13,28 @@
 #include <linux/string.h>
 #include <linux/mm.h>
 #include <asm/cacheflush.h>
+#include <asm/sysreg.h>
+#include <linux/jiffies.h>
+#include <linux/cpumask.h>
 
 #define FB_PHYS  0x9e000000UL
 #define FB_SIZE  0x00ab0000UL
 #define W        720
-#define LINES    43
-#define COLS     89
+#define LINES    100
+#define COLS     90
 #define A_STRIDE 2880
 #define B_STRIDE 2160
 #define B_OFF    (918UL * B_STRIDE)
+
+static void x_spin_ms(unsigned int ms)
+{
+	u64 f, t0;
+
+	asm volatile("mrs %0, cntfrq_el0" : "=r"(f));
+	t0 = read_sysreg(cntvct_el0);
+	while (read_sysreg(cntvct_el0) - t0 < f / 1000 * ms)
+		cpu_relax();
+}
 
 static void glyph(u8 *fb, int panel, int col, int row, unsigned char c)
 {
@@ -100,7 +113,13 @@ static int x_fb_thread(void *arg)
 			int idx = r - (LINES - n);
 
 			if (r == 0) {
-				snprintf(hdr, sizeof(hdr), "X669FB %u lines=%d", ++seq, n);
+				{
+				u64 cv;
+
+				asm volatile("mrs %0, cntvct_el0" : "=r"(cv));
+				snprintf(hdr, sizeof(hdr), "X669FB %u n=%d jif=%lu cnt=%llu cpu=%u", ++seq, n,
+					 jiffies, cv >> 20, num_online_cpus());
+			}
 				s = hdr;
 			} else {
 				s = (idx >= 0 && idx < n) ? lines[idx] : "";
@@ -111,13 +130,11 @@ static int x_fb_thread(void *arg)
 				if (ch < 32 || ch > 126)
 					ch = '?';
 				glyph(fb, 0, c, r, ch);
-				glyph(fb, 1, c, r, ch);
 			}
 		}
 		if (wb)
 			dcache_clean_poc((unsigned long)fb, (unsigned long)fb + FB_SIZE);
-		mdelay(700); /* busy wait: do not depend on timer irqs */
-		cond_resched();
+		x_spin_ms(400); /* pure counter spin: no timer irq, no scheduler */
 	}
 	return 0;
 }
