@@ -17,6 +17,8 @@
 #include <linux/jiffies.h>
 #include <linux/cpumask.h>
 #include <linux/notifier.h>
+#include <linux/limits.h>
+#include <linux/atomic.h>
 #include <linux/panic_notifier.h>
 #include <linux/slab.h>
 
