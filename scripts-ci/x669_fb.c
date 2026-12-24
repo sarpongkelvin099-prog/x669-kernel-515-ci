@@ -16,6 +16,9 @@
 #include <asm/sysreg.h>
 #include <linux/jiffies.h>
 #include <linux/cpumask.h>
+#include <linux/notifier.h>
+#include <linux/panic_notifier.h>
+#include <linux/slab.h>
 
 #define FB_PHYS  0x9e000000UL
 #define FB_SIZE  0x00ab0000UL
@@ -65,17 +68,18 @@ static void glyph(u8 *fb, int panel, int col, int row, unsigned char c)
 #define BUFSZ  (256 * 1024)
 #define MAXL   4096
 #define TAIL   26   /* raw newest lines at the bottom */
+#define PIN    56   /* rows reserved for the first oops/panic block */
 
 static const char *const kw[] = { "ufs", "scsi", "phy", "defer", "probe", "fail", "error", "unable",
-	"warn", "cannot", "timeout", "sdhci", "mmc", "regulator", "reset", "pinctrl", "pmic", "sc27",
-	"panic", "BUG", "Oops", "irmware", "Wait for", "init:", "Run /", "dev", "-2 ", "-19", "-22",
-	"-110", "-517", "sd ", "blk", NULL };
+	"Unable", "warn", "cannot", "timeout", "sdhci", "mmc", "regulator", "reset", "pinctrl", "pmic",
+	"sc27", "panic", "BUG", "Oops", "irmware", "Wait for", "init:", "Run /", "-2 ", "-19", "-22",
+	"-110", "-517", "sd ", "blk", "Mem abort", "ESR", "pc :", "lr :", "Fatal", "Code:", NULL };
 
 static bool x_match(const char *l)
 {
 	int i;
 
-	if (strstr(l, "returned 0 after") || strstr(l, "] calling "))
+	if (strstr(l, "returned 0 after") || strstr(l, "calling  ") || strstr(l, "] calling "))
 		return false;
 	for (i = 0; kw[i]; i++)
 		if (strstr(l, kw[i]))
@@ -83,83 +87,130 @@ static bool x_match(const char *l)
 	return false;
 }
 
-static int x_fb_thread(void *arg)
+struct x_ctx {
+	char *buf;
+	char **lines;
+};
+
+static u8 *x_fb;
+static bool x_wb;
+static u32 x_seq;
+static struct x_ctx x_main, x_pan;
+static atomic_t x_dead = ATOMIC_INIT(0);
+
+static bool x_is_start(const char *l)
+{
+	return strstr(l, "Unable to handle") || strstr(l, "Internal error") ||
+	       strstr(l, "BUG:") || strstr(l, "Kernel panic") || strstr(l, "Mem abort info");
+}
+
+static void x_render(struct x_ctx *cx, const char *tag)
 {
 	struct kmsg_dump_iter it;
-	u8 *fb;
-	bool wb = false;
-	char *buf = vzalloc(BUFSZ + 1);
-	char **lines = vzalloc(sizeof(char *) * MAXL);
 	const char *view[LINES];
-	size_t len;
-	int n, r, c, i;
-	u32 seq = 0;
+	const char *mm[LINES];
+	char hdr[COLS + 1];
+	char *buf = cx->buf, **lines = cx->lines, *p, *e;
+	size_t len = 0;
+	int n = 0, r, c, i, nv = 0, nm = 0, tailn, skip, start = -1, pinrows = 0, lim, from;
+	u64 cv;
 
-	if (!buf || !lines)
-		return 0;
-	fb = memremap(FB_PHYS, FB_SIZE, MEMREMAP_WB);
-	wb = true;
-	if (!fb) {
-		fb = ioremap_wc(FB_PHYS, FB_SIZE);
-		wb = false;
+	kmsg_dump_rewind(&it);
+	kmsg_dump_get_buffer(&it, false, buf, BUFSZ, &len);
+	buf[len] = 0;
+	p = buf;
+	while (p < buf + len && n < MAXL) {
+		e = strchr(p, '\n');
+		if (e)
+			*e = 0;
+		lines[n++] = p;
+		if (!e)
+			break;
+		p = e + 1;
 	}
-	if (!fb)
-		return 0;
-	for (;;) {
-		char *p, *e;
-		char hdr[COLS + 1];
-		int nv = 0, nm = 0, tailn, skip;
-		u64 cv;
-
-		len = 0;
-		kmsg_dump_rewind(&it);
-		kmsg_dump_get_buffer(&it, false, buf, BUFSZ, &len);
-		buf[len] = 0;
-		n = 0;
-		p = buf;
-		while (p < buf + len && n < MAXL) {
-			e = strchr(p, '\n');
-			if (e)
-				*e = 0;
-			lines[n++] = p;
-			if (!e)
+	for (i = 0; i < n; i++)
+		if (x_is_start(lines[i])) {
+			start = i;
+			break;
+		}
+	if (start > 0 && !strstr(lines[start], "Unable to handle"))
+		for (i = start - 1; i >= 0 && i >= start - 14; i--)
+			if (strstr(lines[i], "Unable to handle")) {
+				start = i;
 				break;
-			p = e + 1;
-		}
-		/* bottom: raw newest TAIL lines; above: newest matching lines from before that */
-		tailn = n < TAIL ? n : TAIL;
-		{
-			const char *mm[LINES];
-
-			for (i = n - tailn - 1; i >= 0 && nm < LINES - TAIL - 1; i--)
-				if (x_match(lines[i]))
-					mm[nm++] = lines[i];
-			view[nv++] = "";                 /* row 0 = header */
-			for (i = nm - 1; i >= 0; i--)
-				view[nv++] = mm[i];
-			skip = LINES - nv - tailn;
-			while (skip-- > 0)
-				view[nv++] = "";
-			for (i = n - tailn; i < n; i++)
-				view[nv++] = lines[i];
-		}
-		asm volatile("mrs %0, cntvct_el0" : "=r"(cv));
-		snprintf(hdr, sizeof(hdr), "X669FB %u n=%d m=%d jif=%lu cnt=%llu cpu=%u", ++seq, n, nm,
-			 jiffies, cv >> 20, num_online_cpus());
-		view[0] = hdr;
-		for (r = 0; r < LINES; r++) {
-			const char *s = r < nv ? view[r] : "";
-
-			for (c = 0; c < COLS; c++) {
-				unsigned char ch = *s ? (unsigned char)*s++ : ' ';
-
-				if (ch < 32 || ch > 126)
-					ch = '?';
-				glyph(fb, 0, c, r, ch);
 			}
+	tailn = n < TAIL ? n : TAIL;
+	if (start >= 0) {
+		pinrows = n - start < PIN ? n - start : PIN;
+		from = start - 1;
+	} else {
+		from = n - tailn - 1;
+	}
+	lim = LINES - 1 - pinrows - tailn;
+	if (lim < 0)
+		lim = 0;
+	for (i = from; i >= 0 && nm < lim; i--)
+		if (x_match(lines[i]))
+			mm[nm++] = lines[i];
+	view[nv++] = "";
+	for (i = nm - 1; i >= 0; i--)
+		view[nv++] = mm[i];
+	for (i = 0; i < pinrows; i++)
+		view[nv++] = lines[start + i];
+	skip = LINES - nv - tailn;
+	while (skip-- > 0)
+		view[nv++] = "";
+	for (i = n - tailn; i < n; i++)
+		view[nv++] = lines[i];
+	asm volatile("mrs %0, cntvct_el0" : "=r"(cv));
+	snprintf(hdr, sizeof(hdr), "X669FB%s %u n=%d m=%d pin=%d jif=%lu cnt=%llu cpu=%u", tag, ++x_seq,
+		 n, nm, start, jiffies, cv >> 20, num_online_cpus());
+	view[0] = hdr;
+	for (r = 0; r < LINES; r++) {
+		const char *s = r < nv ? view[r] : "";
+
+		for (c = 0; c < COLS; c++) {
+			unsigned char ch = *s ? (unsigned char)*s++ : ' ';
+
+			if (ch < 32 || ch > 126)
+				ch = '?';
+			glyph(x_fb, 0, c, r, ch);
 		}
-		if (wb)
-			dcache_clean_poc((unsigned long)fb, (unsigned long)fb + FB_SIZE);
+	}
+	if (x_wb)
+		dcache_clean_poc((unsigned long)x_fb, (unsigned long)x_fb + FB_SIZE);
+}
+
+static int x_panic_cb(struct notifier_block *nb, unsigned long ev, void *data)
+{
+	if (x_fb && x_pan.buf && atomic_cmpxchg(&x_dead, 0, 1) == 0)
+		x_render(&x_pan, "P");
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block x_panic_nb = { .notifier_call = x_panic_cb, .priority = INT_MAX };
+
+static int x_fb_thread(void *arg)
+{
+	x_main.buf = vzalloc(BUFSZ + 1);
+	x_main.lines = vzalloc(sizeof(char *) * MAXL);
+	x_pan.buf = vzalloc(BUFSZ + 1);
+	x_pan.lines = vzalloc(sizeof(char *) * MAXL);
+	if (!x_main.buf || !x_main.lines || !x_pan.buf || !x_pan.lines)
+		return 0;
+	x_fb = memremap(FB_PHYS, FB_SIZE, MEMREMAP_WB);
+	x_wb = true;
+	if (!x_fb) {
+		x_fb = ioremap_wc(FB_PHYS, FB_SIZE);
+		x_wb = false;
+	}
+	if (!x_fb)
+		return 0;
+	atomic_notifier_chain_register(&panic_notifier_list, &x_panic_nb);
+	for (;;) {
+		if (atomic_read(&x_dead))
+			return 0;
+		x_render(&x_main, "");
 		x_spin_ms(400);
 	}
 	return 0;
