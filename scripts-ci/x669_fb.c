@@ -67,8 +67,9 @@ static void glyph(u8 *fb, int panel, int col, int row, unsigned char c)
 	}
 }
 
-#define BUFSZ  (256 * 1024)
-#define MAXL   4096
+#define BUFSZ  (1024 * 1024)
+#define MAXL   16384
+#define LOGOFF 0x600000UL   /* raw log copy inside the logo buffer, readable from Android */
 #define TAIL   26   /* raw newest lines at the bottom */
 #define PIN    56   /* rows reserved for the first oops/panic block */
 
@@ -120,6 +121,18 @@ static void x_render(struct x_ctx *cx, const char *tag)
 	kmsg_dump_rewind(&it);
 	kmsg_dump_get_buffer(&it, false, buf, BUFSZ, &len);
 	buf[len] = 0;
+	/* raw copy of the whole log into the unused tail of the logo buffer: "X669LOG2" seq len text */
+	if (len < FB_SIZE - LOGOFF - 16) {
+		u32 *h = (u32 *)(x_fb + LOGOFF);
+
+		memcpy(x_fb + LOGOFF + 16, buf, len);
+		h[1] = x_seq + 1;
+		h[2] = (u32)len;
+		memcpy(x_fb + LOGOFF, "X669LOG2", 8);
+		if (x_wb)
+			dcache_clean_poc((unsigned long)x_fb + LOGOFF,
+					 (unsigned long)x_fb + LOGOFF + 16 + len);
+	}
 	p = buf;
 	while (p < buf + len && n < MAXL) {
 		e = strchr(p, '\n');
