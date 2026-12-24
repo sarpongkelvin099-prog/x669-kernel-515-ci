@@ -118,6 +118,7 @@ jobs:
                'static int __maybe_unused genpd_power_off_unused_orig(void)\n{',
                'static int __init genpd_power_off_unused(void)\n{\n\treturn 0; /* X669 bring-up */\n}\n')
           PYE
+          python3 ci/scripts-ci/patch_ufs_stockdt.py common
           cp ci/scripts-ci/x669_fb.c common/init/x669_fb.c
           echo 'obj-y += x669_fb.o' >> common/init/Makefile
           cp ci/scripts-ci/x669_blklog.c common/init/x669_blklog.c
