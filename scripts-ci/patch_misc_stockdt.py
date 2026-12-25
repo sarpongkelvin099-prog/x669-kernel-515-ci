@@ -24,4 +24,12 @@ sub('drivers/pwm/pwm-sprd.c',
 sub('drivers/clocksource/timer-sprd.c',
     '\tce->event_handler(ce);\n\treturn IRQ_HANDLED;',
     '\tif (ce->event_handler)\n\t\tce->event_handler(ce);\n\treturn IRQ_HANDLED;')
+
+# soc-id: stock DT uses chip_id/plat_id/... (underscore); 5.15 driver wants chip-id/plat-id/... (hyphen).
+# Without it the UFS driver logs "fail to get soc id -22" and repeatedly re-inits the link.
+sub('drivers/misc/sprd_soc_id.c',
+    '\tuint32_t args[2];\n\n\tfor (i = 0; i < ARRAY_SIZE(syscon_name); i++) {\n\t\tpname = syscon_name[i];\n\t\ttregmap =  syscon_regmap_lookup_by_phandle_args(np, pname, 2, args);\n',
+    '\tuint32_t args[2];\n\tchar alt[24];\n\tint k;\n\n\tfor (i = 0; i < ARRAY_SIZE(syscon_name); i++) {\n\t\tpname = syscon_name[i];\n\t\ttregmap =  syscon_regmap_lookup_by_phandle_args(np, pname, 2, args);\n'
+    '\t\tif (IS_ERR_OR_NULL(tregmap)) {\n\t\t\tstrscpy(alt, pname, sizeof(alt));\n\t\t\tfor (k = 0; alt[k]; k++)\n\t\t\t\tif (alt[k] == \'-\')\n\t\t\t\t\talt[k] = \'_\';\n'
+    '\t\t\ttregmap = syscon_regmap_lookup_by_phandle_args(np, alt, 2, args);\n\t\t}\n')
 print('patch_misc_stockdt: ok')
