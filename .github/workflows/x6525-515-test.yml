@@ -155,6 +155,7 @@ jobs:
           cp dist/boot/Image pub/Image
           cp -r dist/dtb dist/dtbo pub/ 2>/dev/null || true
           cp dist/build-summary.txt pub/ 2>/dev/null || true
+          tar -C dist -cJf pub/modules.tar.xz modules/vendor_boot modules/vendor_dlkm 2>/dev/null || true
           gzip -9 -c build.log > pub/build.log.gz
           ls -la pub
 

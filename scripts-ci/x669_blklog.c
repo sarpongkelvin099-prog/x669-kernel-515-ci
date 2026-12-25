@@ -12,11 +12,13 @@
 #include <linux/kmsg_dump.h>
 #include <linux/vmalloc.h>
 #include <linux/string.h>
+#include <linux/timekeeping.h>
 
 #define X_LABEL   "init_boot_b"
 #define X_OFF_BLK 256            /* 1 MiB in 4K blocks */
 #define X_BLKS    128            /* 512 KiB window */
 #define X_BYTES   (X_BLKS * 4096)
+#define X_HEAD_BLK 512           /* 2 MiB: one-time snapshot of the boot log taken at ~20 s */
 
 static void x_spin_ms(unsigned int ms)
 {
@@ -75,6 +77,7 @@ static int x_thread(void *arg)
 	char *buf;
 	size_t len;
 	u32 seq = 0;
+	bool head_done = false;
 	int i;
 
 	buf = vzalloc(X_BYTES);
@@ -85,15 +88,18 @@ static int x_thread(void *arg)
 	pr_info("X669BLK: found %s, logging\n", X_LABEL);
 	set_blocksize(b, 4096);
 	for (;;) {
+		bool head = !head_done && ktime_get_boottime_seconds() >= 20 &&
+			    bdev_nr_sectors(b) * 512 >= (2ULL << 20) + X_BYTES;
+
 		memset(buf, 0, X_BYTES);
 		kmsg_dump_rewind(&it);
 		len = 0;
 		kmsg_dump_get_buffer(&it, false, buf + 16, X_BYTES - 16, &len);
-		memcpy(buf, "X669LOG1", 8);
+		memcpy(buf, head ? "X669HEAD" : "X669LOG1", 8);
 		*(u32 *)(buf + 8) = ++seq;
 		*(u32 *)(buf + 12) = (u32)len;
 		for (i = 0; i < (int)((len + 16 + 4095) / 4096); i++) {
-			struct buffer_head *bh = __getblk(b, X_OFF_BLK + i, 4096);
+			struct buffer_head *bh = __getblk(b, (head ? X_HEAD_BLK : X_OFF_BLK) + i, 4096);
 
 			if (!bh)
 				continue;
@@ -104,6 +110,10 @@ static int x_thread(void *arg)
 			unlock_buffer(bh);
 			sync_dirty_buffer(bh);
 			brelse(bh);
+		}
+		if (head) {
+			head_done = true;
+			continue;   /* now write the normal rolling tail right away */
 		}
 		x_spin_ms(1500);
 	}
