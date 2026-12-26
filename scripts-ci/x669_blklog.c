@@ -90,6 +90,7 @@ static int x_thread(void *arg)
 	pr_info("X669BLK: found %s, logging\n", X_LABEL);
 	set_blocksize(b, 4096);
 	for (;;) {
+		bool head;
 		bool fast = ktime_get_boottime_seconds() < 30 &&
 			    bdev_nr_sectors(b) * 512 >= (3ULL << 20) + X_FAST_BYTES;
 
@@ -129,7 +130,7 @@ static int x_thread(void *arg)
 			x_spin_ms(15);
 			continue;
 		}
-		bool head = !head_done && ktime_get_boottime_seconds() >= 20 &&
+		head = !head_done && ktime_get_boottime_seconds() >= 20 &&
 			    bdev_nr_sectors(b) * 512 >= (2ULL << 20) + X_BYTES;
 
 		memset(buf, 0, X_BYTES);
