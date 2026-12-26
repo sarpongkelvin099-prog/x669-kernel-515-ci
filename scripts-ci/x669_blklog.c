@@ -169,8 +169,19 @@ static int x_thread(void *arg)
 
 static int x_lc_thread(void *arg)
 {
-	static char *argv[] = { "/system/bin/sh", "-c",
-		"/system/bin/sh /x669_lc1.sh", NULL };
+	static const char x_script[] =
+		"f() {\n"
+		"echo \"id: $(id)\"; echo \"sel: $(getenforce 2>&1)\"; date\n"
+		"echo \"=== ps\"; ps -A 2>&1 | grep -E \"logd|surfaceflinger|composer|allocator|tombstoned|servicemanager\" | head -12\n"
+		"echo \"=== crash buffer\"; logcat -d -b crash -v threadtime 2>&1 | tail -n 150\n"
+		"echo \"=== filtered\"; logcat -d -b main,system,all -v threadtime 2>&1 | grep -iE \"surfaceflinger|composer|gralloc|allocator|Fatal|abort|libc|DEBUG|hwc|mali|EGL|kbase\" | tail -n 150\n"
+		"echo \"=== tombstones\"; ls -lt /data/tombstones 2>&1 | head -6\n"
+		"for t in $(ls -t /data/tombstones/tombstone_* 2>/dev/null | grep -v pb | head -2); do echo \"--- $t\"; head -n 45 $t; done\n"
+		"echo \"=== tail all\"; logcat -d -b all -v threadtime 2>&1 | tail -n 80\n"
+		"}\n"
+		"OUT=$(f 2>&1)\n"
+		"echo \"$OUT\" > /dev/x669lc.txt\n";
+	static char *argv[] = { "/system/bin/sh", "-c", (char *)x_script, NULL };
 	static char *envp[] = { "HOME=/", "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin",
 				"ANDROID_ROOT=/system", "ANDROID_DATA=/data", NULL };
 	struct block_device *b;
