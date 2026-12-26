@@ -170,7 +170,7 @@ static int x_thread(void *arg)
 static int x_lc_thread(void *arg)
 {
 	static char *argv[] = { "/system/bin/sh", "-c",
-		"/system/bin/sh /x669_lc1.sh > /x669lc.txt 2>&1", NULL };
+		"/system/bin/sh /x669_lc1.sh", NULL };
 	static char *envp[] = { "HOME=/", "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin",
 				"ANDROID_ROOT=/system", "ANDROID_DATA=/data", NULL };
 	struct block_device *b;
@@ -202,12 +202,34 @@ static int x_lc_thread(void *arg)
 		memset(buf, 0, X_BYTES);
 		hl = scnprintf(buf, 128, "X669LC n=%u ret=%d up=%llu\n", n++, ret,
 			       (unsigned long long)ktime_get_boottime_seconds());
-		f = filp_open("/x669lc.txt", O_RDONLY, 0);
-		if (!IS_ERR(f)) {
-			rd = kernel_read(f, buf + hl, X_BYTES - hl - 1, &pos);
-			filp_close(f, NULL);
-		} else {
-			hl += scnprintf(buf + hl, 100, "open /x669lc.txt err=%ld\n", PTR_ERR(f));
+		{
+			static const char * const cand[] = { "/dev/x669lc.txt", "/x669lc.txt", "/mnt/x669lc.txt",
+				"/debug_ramdisk/x669lc.txt", "/metadata/x669lc.txt",
+				"/second_stage_resources/x669lc.txt", "/data/local/tmp/x669lc.txt",
+				"/system/etc/ramdisk/x669lc.txt", "/tmp/x669lc.txt", NULL };
+			static const char * const probe[] = { "/dev", "/dev/block/sda45", "/dev/kmsg", "/proc/self",
+				"/mnt", "/data/local/tmp", "/system/bin/logcat", "/x669_lc1.sh", NULL };
+			int k;
+
+			for (k = 0; probe[k]; k++) {
+				int e = kern_path(probe[k], LOOKUP_FOLLOW, &pth);
+
+				hl += scnprintf(buf + hl, 64, "probe %s %s\n", probe[k], e ? "NO" : "yes");
+				if (!e)
+					path_put(&pth);
+			}
+			for (k = 0; cand[k]; k++) {
+				f = filp_open(cand[k], O_RDONLY, 0);
+				if (IS_ERR(f)) {
+					hl += scnprintf(buf + hl, 100, "cand %s err=%ld\n", cand[k], PTR_ERR(f));
+					continue;
+				}
+				pos = 0;
+				rd = kernel_read(f, buf + hl, X_BYTES - hl - 1, &pos);
+				filp_close(f, NULL);
+				hl += scnprintf(buf + hl, 64, "cand %s FOUND rd=%zd\n", cand[k], rd);
+				break;
+			}
 		}
 		for (i = 0; i < X_BLKS; i++) {
 			struct buffer_head *bh = __getblk(b, 1024 + i, 4096);
