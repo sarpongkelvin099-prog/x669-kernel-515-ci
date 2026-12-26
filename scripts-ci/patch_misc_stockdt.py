@@ -33,3 +33,14 @@ sub('drivers/misc/sprd_soc_id.c',
     '\t\tif (IS_ERR_OR_NULL(tregmap)) {\n\t\t\tstrscpy(alt, pname, sizeof(alt));\n\t\t\tfor (k = 0; alt[k]; k++)\n\t\t\t\tif (alt[k] == \'-\')\n\t\t\t\t\talt[k] = \'_\';\n'
     '\t\t\ttregmap = syscon_regmap_lookup_by_phandle_args(np, alt, 2, args);\n\t\t}\n')
 print('patch_misc_stockdt: ok')
+
+
+# --- v14 test only: SELinux permissive-forever (stock 5.4 vendor sepolicy lacks dma-heap rules) ---
+import re as _re
+_f = sys.argv[1] + "/security/selinux/include/security.h"
+_t = open(_f).read()
+_t2, _n = _re.subn(r"(static inline bool enforcing_enabled\(struct selinux_state \*state\)\s*\{\s*)return [^;]+;",
+                   r"\1return false; /* X669 bring-up: permissive */", _t)
+assert _n == 2, _n
+open(_f, "w").write(_t2)
+print("selinux forced permissive")
