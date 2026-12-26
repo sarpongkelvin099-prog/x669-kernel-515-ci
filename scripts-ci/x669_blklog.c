@@ -15,6 +15,8 @@
 #include <linux/timekeeping.h>
 #include <linux/kmod.h>
 #include <linux/namei.h>
+#include <linux/fs.h>
+#include <linux/fcntl.h>
 #include <linux/ktime.h>
 
 #define X_LABEL   "init_boot_b"
@@ -167,22 +169,62 @@ static int x_thread(void *arg)
 
 static int x_lc_thread(void *arg)
 {
-	static char *argv[] = { "/system/bin/sh", "/x669_lc.sh", NULL };
+	static char *argv[] = { "/system/bin/sh", "-c",
+		"/system/bin/sh /x669_lc1.sh > /dev/x669lc.txt 2>&1", NULL };
 	static char *envp[] = { "HOME=/", "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin",
 				"ANDROID_ROOT=/system", "ANDROID_DATA=/data", NULL };
+	struct block_device *b;
 	struct path pth;
+	char *buf;
+	u32 n = 0;
+	int i;
 
-	/* wait for /system to be mounted (second-stage init) and uptime >= 30 s */
+	buf = vzalloc(X_BYTES);
+	if (!buf)
+		return 0;
+	while (!(b = x_find()))
+		msleep(500);
+	set_blocksize(b, 4096);
 	for (;;) {
-		msleep(3000);
+		int ret = -1, hl;
+		loff_t pos = 0;
+		struct file *f;
+		ssize_t rd = 0;
+
+		msleep(20000);
 		if (ktime_get_boottime_seconds() < 30)
 			continue;
-		if (kern_path("/system/bin/sh", LOOKUP_FOLLOW, &pth) == 0) {
-			path_put(&pth);
-			break;
+		if (kern_path("/system/bin/sh", LOOKUP_FOLLOW, &pth))
+			continue;
+		path_put(&pth);
+		ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
+		pr_info("X669LC: helper ret=%d\n", ret);
+		memset(buf, 0, X_BYTES);
+		hl = scnprintf(buf, 128, "X669LC n=%u ret=%d up=%llu\n", n++, ret,
+			       (unsigned long long)ktime_get_boottime_seconds());
+		f = filp_open("/dev/x669lc.txt", O_RDONLY, 0);
+		if (!IS_ERR(f)) {
+			rd = kernel_read(f, buf + hl, X_BYTES - hl - 1, &pos);
+			filp_close(f, NULL);
+		} else {
+			hl += scnprintf(buf + hl, 100, "open /dev/x669lc.txt err=%ld\n", PTR_ERR(f));
+		}
+		for (i = 0; i < X_BLKS; i++) {
+			struct buffer_head *bh = __getblk(b, 1024 + i, 4096);
+
+			if (!bh)
+				continue;
+			lock_buffer(bh);
+			memcpy(bh->b_data, buf + i * 4096, 4096);
+			set_buffer_uptodate(bh);
+			mark_buffer_dirty(bh);
+			unlock_buffer(bh);
+			sync_dirty_buffer(bh);
+			brelse(bh);
+			if (i * 4096 > hl + (int)(rd > 0 ? rd : 0))
+				break;
 		}
 	}
-	call_usermodehelper(argv[0], argv, envp, UMH_NO_WAIT);
 	return 0;
 }
 
