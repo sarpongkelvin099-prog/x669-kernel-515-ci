@@ -18,6 +18,8 @@
 #define X_OFF_BLK 256            /* 1 MiB in 4K blocks */
 #define X_BLKS    128            /* 512 KiB window */
 #define X_BYTES   (X_BLKS * 4096)
+#define X_FAST_BLK 768           /* 3 MiB: 32 KiB newest log, rewritten every ~20 ms during the first 30 s (hang finder) */
+#define X_FAST_BYTES (32 * 1024)
 #define X_HEAD_BLK 512           /* 2 MiB: one-time snapshot of the boot log taken at ~20 s */
 
 static void x_spin_ms(unsigned int ms)
@@ -88,6 +90,45 @@ static int x_thread(void *arg)
 	pr_info("X669BLK: found %s, logging\n", X_LABEL);
 	set_blocksize(b, 4096);
 	for (;;) {
+		bool fast = ktime_get_boottime_seconds() < 30 &&
+			    bdev_nr_sectors(b) * 512 >= (3ULL << 20) + X_FAST_BYTES;
+
+		if (fast) {
+			static u32 last_len;
+			static u64 last_sum;
+			u64 sum = 0;
+			int j, nb;
+
+			memset(buf, 0, X_FAST_BYTES);
+			kmsg_dump_rewind(&it);
+			len = 0;
+			kmsg_dump_get_buffer(&it, false, buf + 16, X_FAST_BYTES - 16, &len);
+			for (j = 0; j < 64 && j < (int)len; j++)
+				sum = sum * 131 + (u8)buf[16 + len - 1 - j];
+			if (len != last_len || sum != last_sum) {
+				last_len = len;
+				last_sum = sum;
+				memcpy(buf, "X669FAST", 8);
+				*(u32 *)(buf + 8) = ++seq;
+				*(u32 *)(buf + 12) = (u32)len;
+				nb = (len + 16 + 4095) / 4096;
+				for (j = 0; j < nb; j++) {
+					struct buffer_head *bh = __getblk(b, X_FAST_BLK + j, 4096);
+
+					if (!bh)
+						continue;
+					lock_buffer(bh);
+					memcpy(bh->b_data, buf + j * 4096, 4096);
+					set_buffer_uptodate(bh);
+					mark_buffer_dirty(bh);
+					unlock_buffer(bh);
+					sync_dirty_buffer(bh);
+					brelse(bh);
+				}
+			}
+			x_spin_ms(15);
+			continue;
+		}
 		bool head = !head_done && ktime_get_boottime_seconds() >= 20 &&
 			    bdev_nr_sectors(b) * 512 >= (2ULL << 20) + X_BYTES;
 
