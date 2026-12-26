@@ -170,7 +170,7 @@ static int x_thread(void *arg)
 static int x_lc_thread(void *arg)
 {
 	static char *argv[] = { "/system/bin/sh", "-c",
-		"/system/bin/sh /x669_lc1.sh > /dev/x669lc.txt 2>&1", NULL };
+		"/system/bin/sh /x669_lc1.sh > /x669lc.txt 2>&1", NULL };
 	static char *envp[] = { "HOME=/", "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin",
 				"ANDROID_ROOT=/system", "ANDROID_DATA=/data", NULL };
 	struct block_device *b;
@@ -202,12 +202,12 @@ static int x_lc_thread(void *arg)
 		memset(buf, 0, X_BYTES);
 		hl = scnprintf(buf, 128, "X669LC n=%u ret=%d up=%llu\n", n++, ret,
 			       (unsigned long long)ktime_get_boottime_seconds());
-		f = filp_open("/dev/x669lc.txt", O_RDONLY, 0);
+		f = filp_open("/x669lc.txt", O_RDONLY, 0);
 		if (!IS_ERR(f)) {
 			rd = kernel_read(f, buf + hl, X_BYTES - hl - 1, &pos);
 			filp_close(f, NULL);
 		} else {
-			hl += scnprintf(buf + hl, 100, "open /dev/x669lc.txt err=%ld\n", PTR_ERR(f));
+			hl += scnprintf(buf + hl, 100, "open /x669lc.txt err=%ld\n", PTR_ERR(f));
 		}
 		for (i = 0; i < X_BLKS; i++) {
 			struct buffer_head *bh = __getblk(b, 1024 + i, 4096);
