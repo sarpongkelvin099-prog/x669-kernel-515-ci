@@ -1,0 +1,33 @@
+# Infinix Smart 8 (X6525 / UMS9230) 5.15 GKI Build Summary
+
+- **Kernel Release:** `5.15.178-Helix-Tweaked`
+- **Vermagic:** `5.15.178-Helix-Tweaked SMP preempt mod_unload modversions aarch64`
+- **LTO Mode:** `none` (ccache=0)
+- **Total .ko modules:** 177 (vendor_boot: 66, vendor_dlkm: 111)
+- **Built external modules (53):** kernel5.15/dmabufheap kernel5.15/display/gsp kernel5.15/display/dispc kernel5.15/input/fingerprint/goodix kernel5.15/gpu/natt/mali kernel5.15/touchscreen/odm/omnivision_tcm kernel5.15/touchscreen/novatek_nt36528_spi kernel5.15/touchscreen/odm/focaltech_touch kernel5.15/input/fingerprint/silead kernel5.15/microarray kernel5.15/wcn/bsp/unisoc_wcn_bsp kernel5.15/wcn/bluetooth/driver kernel5.15/wcn/gnss/unisoc_gnss/gnss_common_ctl kernel5.15/wcn/gnss/unisoc_gnss/gnss_dbg kernel5.15/wcn/gnss/unisoc_gnss/gnss_pmnotify_ctl kernel5.15/wcn/fm/driver kernel5.15/wcn/wlan/wlan_combo common/camera/power kernel5.15/video/sprd-vsp-power kernel5.15/video/sprd-vpu kernel5.15/video/sprd-jpg kernel5.15/audio/sprd_audio/audiomem kernel5.15/audio/sprd_audio/agdsp_pd kernel5.15/audio/sprd_audio/audiosipc kernel5.15/audio/sprd_audio/audiodvfs kernel5.15/audio/sprd_audio/audio_pipe kernel5.15/audio/sprd_audio/audiodspdump kernel5.15/audio/sprd_audio/audiocpboot kernel5.15/audio/sprd_audio/mcdt/mcdt_r2p0 kernel5.15/audio/sprd_audio/audiopipe kernel5.15/audio/sprd_audio/usb_offload kernel5.15/audio/sprd/codec/sprd/sipa_drv_3_1_10/driver kernel5.15/audio/sprd/codec/sprd/sipa_drv_3_1_10/tuning kernel5.15/audio/sprd/machine/sprd_card kernel5.15/audio/sprd/platform/platform_routing kernel5.15/audio/sprd/platform/deepbuffer kernel5.15/audio/sprd/platform/dmaengine_pcm kernel5.15/audio/sprd/platform/compr_2stage_dma kernel5.15/audio/sprd/dai/vbc/v4/vbc_dai kernel5.15/audio/sprd/dai/vbc/v4/fe_dai kernel5.15/audio/sprd/codec/dummy-codec kernel5.15/audio/sprd/codec/sprd/sc2730/power_dev kernel5.15/audio/sprd/codec/sprd/sc2730/power kernel5.15/audio/sprd/codec/sprd/sc2730/codec kernel5.15/audio/sprd/codec/sprd/pdm_r2p0 kernel5.15/audio/sprd/codec/sprd/ucp1301 common/camera/mmdvfs common/camera/cpp common/camera/flash/flash_drv common/camera/flash/aw36515 common/camera/flash/ocp81375 common/camera/sensor common/camera/core
+- **Failed/skipped optional external modules (0):** none
+
+## Key Artifacts
+/home/runner/work/x669-kernel-515-ci/x669-kernel-515-ci/dist/boot:
+total 73M
+-rwxr-xr-x 1 runner runner 37M Dec 26 07:09 Image
+-rw-r--r-- 1 runner runner 18M Dec 26 07:09 Image.gz
+-rw-r--r-- 1 runner runner 20M Dec 26 07:09 Image.lz4
+
+/home/runner/work/x669-kernel-515-ci/x669-kernel-515-ci/dist/dtb:
+total 264K
+-rw-r--r-- 1 runner runner 132K Dec 26 07:13 dtb-vendor_boot.img
+-rw-r--r-- 1 runner runner 132K Dec 26 07:09 ums9230-base.dtb
+
+/home/runner/work/x669-kernel-515-ci/x669-kernel-515-ci/dist/dtbo:
+total 400K
+-rw-r--r-- 1 runner runner  41K Dec 26 07:13 dtbo-single.img
+-rw-r--r-- 1 runner runner 172K Dec 26 07:13 dtbo-x6525-multi.img
+-rw-r--r-- 1 runner runner  41K Dec 26 07:09 ums9230-m5a-overlay.dtbo
+-rw-r--r-- 1 runner runner  41K Dec 26 07:09 ums9230-x6525-overlay.dtbo
+-rw-r--r-- 1 runner runner  45K Dec 26 07:09 ums9230-x6528-overlay.dtbo
+-rw-r--r-- 1 runner runner  46K Dec 26 07:09 ums9230-x6528b-overlay.dtbo
+
+/home/runner/work/x669-kernel-515-ci/x669-kernel-515-ci/dist/vendor_dlkm:
+total 5.3M
+-rw-r--r-- 1 runner runner 5.3M Dec 26 07:13 vendor_dlkm.img
