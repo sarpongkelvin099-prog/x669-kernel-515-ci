@@ -13,6 +13,9 @@
 #include <linux/vmalloc.h>
 #include <linux/string.h>
 #include <linux/timekeeping.h>
+#include <linux/kmod.h>
+#include <linux/namei.h>
+#include <linux/ktime.h>
 
 #define X_LABEL   "init_boot_b"
 #define X_OFF_BLK 256            /* 1 MiB in 4K blocks */
@@ -162,9 +165,31 @@ static int x_thread(void *arg)
 	return 0;
 }
 
+static int x_lc_thread(void *arg)
+{
+	static char *argv[] = { "/system/bin/sh", "/x669_lc.sh", NULL };
+	static char *envp[] = { "HOME=/", "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin",
+				"ANDROID_ROOT=/system", "ANDROID_DATA=/data", NULL };
+	struct path pth;
+
+	/* wait for /system to be mounted (second-stage init) and uptime >= 30 s */
+	for (;;) {
+		msleep(3000);
+		if (ktime_get_boottime_seconds() < 30)
+			continue;
+		if (kern_path("/system/bin/sh", LOOKUP_FOLLOW, &pth) == 0) {
+			path_put(&pth);
+			break;
+		}
+	}
+	call_usermodehelper(argv[0], argv, envp, UMH_NO_WAIT);
+	return 0;
+}
+
 static int __init x669_blklog_init(void)
 {
 	kthread_run(x_thread, NULL, "x669blklog");
+	kthread_run(x_lc_thread, NULL, "x669lc");
 	return 0;
 }
 late_initcall(x669_blklog_init);
