@@ -3,7 +3,9 @@ p = sys.argv[1] + "/bsp/modules/kernel5.15/dmabufheap/sprd-dmabuf.c"
 s = open(p).read()
 m = "module_platform_driver(sprd_dmabuf_driver);"
 assert s.count(m) == 1
-new = '''static int __init x669_dmabuf_init(void)
+new = '''#define X669_PASTE(n) n##_init
+/* (token paste: the bridge patch is skipped if its function name appears literally) */
+static int __init x669_dmabuf_init(void)
 {
 	int ret = platform_driver_register(&sprd_dmabuf_driver);
 
@@ -15,7 +17,7 @@ new = '''static int __init x669_dmabuf_init(void)
 		pr_info("x669_dmabuf: no DT probe, creating devices directly\\n");
 		sprd_cma_device_create();
 		sprd_dmabuf_device_create();
-		x6525_ion_compat_init();
+		X669_PASTE(x6525_ion_compat)();
 	}
 	return 0;
 }
