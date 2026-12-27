@@ -84,7 +84,7 @@ static int x_thread(void *arg)
 	char *buf;
 	size_t len;
 	u32 seq = 0;
-	bool head_done = false;
+	bool head_done = false, mid_done = false, late_done = false;
 	int i;
 
 	buf = vzalloc(X_BYTES);
@@ -138,6 +138,42 @@ static int x_thread(void *arg)
 		head = !head_done && ktime_get_boottime_seconds() >= 20 &&
 			    bdev_nr_sectors(b) * 512 >= (2ULL << 20) + X_BYTES;
 
+		{
+			bool mid = !mid_done && ktime_get_boottime_seconds() >= 70 &&
+				   bdev_nr_sectors(b) * 512 >= (6ULL << 20) + X_BYTES;
+			bool late = !late_done && ktime_get_boottime_seconds() >= 200 &&
+				    bdev_nr_sectors(b) * 512 >= (7ULL << 20) + X_BYTES;
+
+			if ((mid || late) && !head) {
+				int blk = late ? 1792 : 1536;
+
+				memset(buf, 0, X_BYTES);
+				kmsg_dump_rewind(&it);
+				len = 0;
+				kmsg_dump_get_buffer(&it, false, buf + 16, X_BYTES - 16, &len);
+				memcpy(buf, late ? "X669LATE" : "X669MID\0", 8);
+				*(u32 *)(buf + 8) = ++seq;
+				*(u32 *)(buf + 12) = (u32)len;
+				for (i = 0; i < (int)((len + 16 + 4095) / 4096); i++) {
+					struct buffer_head *bh = __getblk(b, blk + i, 4096);
+
+					if (!bh)
+						continue;
+					lock_buffer(bh);
+					memcpy(bh->b_data, buf + i * 4096, 4096);
+					set_buffer_uptodate(bh);
+					mark_buffer_dirty(bh);
+					unlock_buffer(bh);
+					sync_dirty_buffer(bh);
+					brelse(bh);
+				}
+				if (late)
+					late_done = true;
+				else
+					mid_done = true;
+				continue;
+			}
+		}
 		memset(buf, 0, X_BYTES);
 		kmsg_dump_rewind(&it);
 		len = 0;

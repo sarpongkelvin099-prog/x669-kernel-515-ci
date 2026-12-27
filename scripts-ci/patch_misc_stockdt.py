@@ -52,9 +52,9 @@ _t = open(_f).read()
 _a = "\tspin_unlock_irq(&sighand->siglock);\nout:\n\tksig->sig = signr;\n"
 _b = "\tfatal:\n\t\tspin_unlock_irq(&sighand->siglock);\n"
 assert _t.count(_a) == 1 and _t.count(_b) == 1
-_t = _t.replace(_a, "\tspin_unlock_irq(&sighand->siglock);\nout:\n\tif (signr == SIGABRT)\n\t\tx669_abort_report();\n\tksig->sig = signr;\n")
-_t = _t.replace(_b, "\tfatal:\n\t\tspin_unlock_irq(&sighand->siglock);\n\t\tif (signr == SIGABRT)\n\t\t\tx669_abort_report();\n")
-_t = _t.replace("bool get_signal(struct ksignal *ksig)", "extern void x669_abort_report(void);\nbool get_signal(struct ksignal *ksig)", 1)
+_t = _t.replace(_a, "\tspin_unlock_irq(&sighand->siglock);\nout:\n\tif (signr == SIGABRT || signr == SIGSEGV || signr == SIGBUS || signr == SIGILL || signr == SIGFPE || signr == SIGSYS)\n\t\tx669_abort_report(signr);\n\tksig->sig = signr;\n")
+_t = _t.replace(_b, "\tfatal:\n\t\tspin_unlock_irq(&sighand->siglock);\n\t\tif (signr == SIGABRT || signr == SIGSEGV || signr == SIGBUS || signr == SIGILL || signr == SIGFPE || signr == SIGSYS)\n\t\t\tx669_abort_report(signr);\n")
+_t = _t.replace("bool get_signal(struct ksignal *ksig)", "extern void x669_abort_report(int sig);\nbool get_signal(struct ksignal *ksig)", 1)
 assert "extern void x669_abort_report" in _t
 open(_f, "w").write(_t)
 print("abort reporter hooked")

@@ -93,23 +93,25 @@ static void xa_vma(unsigned long addr, char *out, int len)
 	mmap_read_unlock(mm);
 }
 
-void x669_abort_report(void)
+void x669_abort_report(int sig)
 {
 	struct pt_regs *regs = task_pt_regs(current);
 	char *buf, *line;
 	unsigned long fp, sp, pc, lr;
 	int i, run, n = 0;
 	u64 frame[2];
+	u32 f32[2];
+	int compat = 0;
 
 	if (!regs || !user_mode(regs) || !current->mm)
 		return;
-	xa_log("X669ABRT: sig6 up=%llu pid=%d tid=%d comm=%s\n",
+	xa_log("X669ABRT: sig%d up=%llu pid=%d tid=%d comm=%s\n", sig,
 	       (unsigned long long)ktime_get_boottime_seconds(),
 	       task_tgid_nr(current), task_pid_nr(current), current->comm);
 	{
 		/* detailed report: at most 3 per distinct (pid-independent) comm */
-		static char xa_comm[16][16];
-		static int xa_cnt[16], xa_n;
+		static char xa_comm[48][16];
+		static int xa_cnt[48], xa_n;
 		unsigned long fl;
 		int k, hit = -1, ok = 0;
 
@@ -117,7 +119,7 @@ void x669_abort_report(void)
 		for (k = 0; k < xa_n; k++)
 			if (!strncmp(xa_comm[k], current->comm, 15))
 				hit = k;
-		if (hit < 0 && xa_n < 16) {
+		if (hit < 0 && xa_n < 48) {
 			hit = xa_n++;
 			strscpy(xa_comm[hit], current->comm, 16);
 		}
@@ -135,10 +137,29 @@ void x669_abort_report(void)
 	if (!buf || !line)
 		goto out;
 
-	pc = regs->pc;
-	lr = regs->regs[30];
-	fp = regs->regs[29];
-	sp = regs->sp;
+	if (compat_user_mode(regs)) {
+		pc = regs->pc;
+		lr = regs->regs[14];
+		fp = regs->regs[11];
+		sp = regs->regs[13];
+		compat = 1;
+	} else {
+		pc = regs->pc;
+		lr = regs->regs[30];
+		fp = regs->regs[29];
+		sp = regs->sp;
+	}
+	{
+		/* which binary is this: argv[0] */
+		unsigned long as = current->mm->arg_start;
+		long al = current->mm->arg_end - as;
+
+		if (al > 120)
+			al = 120;
+		memset(line, 0, 512);
+		if (al > 0 && !copy_from_user(line, (void __user *)as, al))
+			xa_log("X669ABRT: cmd=%s compat=%d sig=%d\n", line, compat, sig);
+	}
 	xa_log("X669ABRT: pid=%d tid=%d comm=%s pc=%lx lr=%lx sp=%lx fp=%lx\n",
 	       task_tgid_nr(current), task_pid_nr(current), current->comm, pc, lr, sp, fp);
 	xa_vma(pc, line, 512);
@@ -146,8 +167,13 @@ void x669_abort_report(void)
 	xa_vma(lr, line, 512);
 	xa_log("X669ABRT: lr  %s\n", line);
 
-	for (i = 0; i < 24 && fp && !(fp & 7); i++) {
-		if (copy_from_user(frame, (void __user *)fp, sizeof(frame)))
+	for (i = 0; i < 24 && fp && !(fp & (compat ? 3 : 7)); i++) {
+		if (compat) {
+			if (copy_from_user(f32, (void __user *)fp, sizeof(f32)))
+				break;
+			frame[0] = f32[0];
+			frame[1] = f32[1];
+		} else if (copy_from_user(frame, (void __user *)fp, sizeof(frame)))
 			break;
 		xa_vma(frame[1], line, 512);
 		xa_log("X669ABRT: #%02d %lx %s\n", i, (unsigned long)frame[1], line);
