@@ -42,9 +42,9 @@ static void xa_log(const char *fmt, ...)
 }
 
 #define XA_STACK (24 * 1024)
-#define XA_MAX_REPORTS 10
+#define XA_MAX_REPORTS 10 /* unused */
 
-static atomic_t xa_count = ATOMIC_INIT(0);
+static atomic_t xa_count __maybe_unused = ATOMIC_INIT(0);
 
 static void xa_vma(unsigned long addr, char *out, int len)
 {
@@ -89,8 +89,29 @@ void x669_abort_report(void)
 	xa_log("X669ABRT: sig6 up=%llu pid=%d tid=%d comm=%s\n",
 	       (unsigned long long)ktime_get_boottime_seconds(),
 	       task_tgid_nr(current), task_pid_nr(current), current->comm);
-	if (atomic_inc_return(&xa_count) > XA_MAX_REPORTS)
-		return;
+	{
+		/* detailed report: at most 3 per distinct (pid-independent) comm */
+		static char xa_comm[16][16];
+		static int xa_cnt[16], xa_n;
+		unsigned long fl;
+		int k, hit = -1, ok = 0;
+
+		spin_lock_irqsave(&xa_lock, fl);
+		for (k = 0; k < xa_n; k++)
+			if (!strncmp(xa_comm[k], current->comm, 15))
+				hit = k;
+		if (hit < 0 && xa_n < 16) {
+			hit = xa_n++;
+			strscpy(xa_comm[hit], current->comm, 16);
+		}
+		if (hit >= 0 && xa_cnt[hit] < 3) {
+			xa_cnt[hit]++;
+			ok = 1;
+		}
+		spin_unlock_irqrestore(&xa_lock, fl);
+		if (!ok)
+			return;
+	}
 
 	buf = kmalloc(XA_STACK, GFP_KERNEL);
 	line = kmalloc(512, GFP_KERNEL);
