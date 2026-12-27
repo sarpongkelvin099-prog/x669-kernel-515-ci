@@ -13,9 +13,36 @@
 #include <linux/slab.h>
 #include <linux/ptrace.h>
 #include <asm/ptrace.h>
+#include <linux/spinlock.h>
+#include <linux/stdarg.h>
+#include <linux/timekeeping.h>
+
+#define XA_BUFSZ (64 * 1024)
+char x669_abort_buf[XA_BUFSZ];
+int x669_abort_len;
+static DEFINE_SPINLOCK(xa_lock);
+
+static void xa_log(const char *fmt, ...)
+{
+	char tmp[400];
+	va_list ap;
+	unsigned long fl;
+	int l;
+
+	va_start(ap, fmt);
+	l = vscnprintf(tmp, sizeof(tmp), fmt, ap);
+	va_end(ap);
+	pr_err("%s", tmp);
+	spin_lock_irqsave(&xa_lock, fl);
+	if (x669_abort_len + l < XA_BUFSZ) {
+		memcpy(x669_abort_buf + x669_abort_len, tmp, l);
+		x669_abort_len += l;
+	}
+	spin_unlock_irqrestore(&xa_lock, fl);
+}
 
 #define XA_STACK (24 * 1024)
-#define XA_MAX_REPORTS 8
+#define XA_MAX_REPORTS 10
 
 static atomic_t xa_count = ATOMIC_INIT(0);
 
@@ -59,10 +86,9 @@ void x669_abort_report(void)
 
 	if (!regs || !user_mode(regs) || !current->mm)
 		return;
-	if (!strstr(current->comm, "surfaceflinger") && !strstr(current->comm, "omposer") &&
-	    !strstr(current->comm, "allocator") && !strstr(current->comm, "hwc") &&
-	    !strstr(current->comm, "RenderEngine") && !strstr(current->comm, "binder"))
-		return;
+	xa_log("X669ABRT: sig6 up=%llu pid=%d tid=%d comm=%s\n",
+	       (unsigned long long)ktime_get_boottime_seconds(),
+	       task_tgid_nr(current), task_pid_nr(current), current->comm);
 	if (atomic_inc_return(&xa_count) > XA_MAX_REPORTS)
 		return;
 
@@ -75,18 +101,18 @@ void x669_abort_report(void)
 	lr = regs->regs[30];
 	fp = regs->regs[29];
 	sp = regs->sp;
-	pr_err("X669ABRT: pid=%d tid=%d comm=%s pc=%lx lr=%lx sp=%lx fp=%lx\n",
+	xa_log("X669ABRT: pid=%d tid=%d comm=%s pc=%lx lr=%lx sp=%lx fp=%lx\n",
 	       task_tgid_nr(current), task_pid_nr(current), current->comm, pc, lr, sp, fp);
 	xa_vma(pc, line, 512);
-	pr_err("X669ABRT: pc  %s\n", line);
+	xa_log("X669ABRT: pc  %s\n", line);
 	xa_vma(lr, line, 512);
-	pr_err("X669ABRT: lr  %s\n", line);
+	xa_log("X669ABRT: lr  %s\n", line);
 
 	for (i = 0; i < 24 && fp && !(fp & 7); i++) {
 		if (copy_from_user(frame, (void __user *)fp, sizeof(frame)))
 			break;
 		xa_vma(frame[1], line, 512);
-		pr_err("X669ABRT: #%02d %lx %s\n", i, (unsigned long)frame[1], line);
+		xa_log("X669ABRT: #%02d %lx %s\n", i, (unsigned long)frame[1], line);
 		if (frame[0] <= fp)
 			break;
 		fp = frame[0];
@@ -120,7 +146,7 @@ void x669_abort_report(void)
 
 					memcpy(line, buf + i - run, l);
 					line[l] = 0;
-					pr_err("X669ABRT: str %s\n", line);
+					xa_log("X669ABRT: str %s\n", line);
 					n++;
 				}
 				run = 0;
