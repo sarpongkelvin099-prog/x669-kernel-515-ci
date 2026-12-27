@@ -16,22 +16,20 @@
 #include <linux/spinlock.h>
 #include <linux/stdarg.h>
 #include <linux/timekeeping.h>
+#include <linux/export.h>
 
 #define XA_BUFSZ (64 * 1024)
 char x669_abort_buf[XA_BUFSZ];
 int x669_abort_len;
 static DEFINE_SPINLOCK(xa_lock);
 
-static void xa_log(const char *fmt, ...)
+static void xa_logv(const char *fmt, va_list ap)
 {
 	char tmp[400];
-	va_list ap;
 	unsigned long fl;
 	int l;
 
-	va_start(ap, fmt);
 	l = vscnprintf(tmp, sizeof(tmp), fmt, ap);
-	va_end(ap);
 	pr_err("%s", tmp);
 	spin_lock_irqsave(&xa_lock, fl);
 	if (x669_abort_len + l < XA_BUFSZ) {
@@ -40,6 +38,25 @@ static void xa_log(const char *fmt, ...)
 	}
 	spin_unlock_irqrestore(&xa_lock, fl);
 }
+
+static void xa_log(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	xa_logv(fmt, ap);
+	va_end(ap);
+}
+
+void x669_klog(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	xa_logv(fmt, ap);
+	va_end(ap);
+}
+EXPORT_SYMBOL_GPL(x669_klog);
 
 #define XA_STACK (24 * 1024)
 #define XA_MAX_REPORTS 10 /* unused */
