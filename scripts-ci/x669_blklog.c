@@ -179,8 +179,11 @@ static int x_lc_thread(void *arg)
 		"for t in $(ls -t /data/tombstones/tombstone_* 2>/dev/null | grep -v pb | head -2); do echo \"--- $t\"; head -n 45 $t; done\n"
 		"echo \"=== tail all\"; logcat -d -b all -v threadtime 2>&1 | tail -n 80\n"
 		"}\n"
+		"echo X669SH-START | dd of=/dev/block/sda45 bs=512 seek=8200 conv=notrunc 2>/dev/null\n"
 		"OUT=$(f 2>&1)\n"
-		"echo \"$OUT\" > /dev/x669lc.txt\n";
+		"echo \"$OUT\" | head -c 700000 > /dev/x669lc.txt 2>/dev/null\n"
+		"echo \"$OUT\" | head -c 700000 | dd of=/dev/block/sda45 bs=512 seek=8200 conv=notrunc 2>/dev/null\n"
+		"echo \"X669LC script rc=$?\" > /dev/kmsg\n";
 	static char *argv[] = { "/system/bin/sh", "-c", (char *)x_script, NULL };
 	static char *envp[] = { "HOME=/", "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin",
 				"ANDROID_ROOT=/system", "ANDROID_DATA=/data", NULL };
@@ -254,7 +257,7 @@ static int x_lc_thread(void *arg)
 			unlock_buffer(bh);
 			sync_dirty_buffer(bh);
 			brelse(bh);
-			if (i * 4096 > hl + (int)(rd > 0 ? rd : 0))
+			if ((i + 1) * 4096 >= hl + (int)(rd > 0 ? rd : 0))
 				break;
 		}
 	}
