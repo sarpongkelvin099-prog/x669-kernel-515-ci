@@ -44,3 +44,17 @@ _t2, _n = _re.subn(r"(static inline bool enforcing_enabled\(struct selinux_state
 assert _n == 2, _n
 open(_f, "w").write(_t2)
 print("selinux forced permissive")
+
+
+# --- v23: report SIGABRT origin of graphics processes ---
+_f = sys.argv[1] + "/kernel/signal.c"
+_t = open(_f).read()
+_a = "\tspin_unlock_irq(&sighand->siglock);\nout:\n\tksig->sig = signr;\n"
+_b = "\tfatal:\n\t\tspin_unlock_irq(&sighand->siglock);\n"
+assert _t.count(_a) == 1 and _t.count(_b) == 1
+_t = _t.replace(_a, "\tspin_unlock_irq(&sighand->siglock);\nout:\n\tif (signr == SIGABRT)\n\t\tx669_abort_report();\n\tksig->sig = signr;\n")
+_t = _t.replace(_b, "\tfatal:\n\t\tspin_unlock_irq(&sighand->siglock);\n\t\tif (signr == SIGABRT)\n\t\t\tx669_abort_report();\n")
+_t = _t.replace("bool get_signal(struct ksignal *ksig)", "extern void x669_abort_report(void);\nbool get_signal(struct ksignal *ksig)", 1)
+assert "extern void x669_abort_report" in _t
+open(_f, "w").write(_t)
+print("abort reporter hooked")

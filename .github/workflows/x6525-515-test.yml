@@ -125,6 +125,8 @@ jobs:
           echo 'obj-y += x669_fb.o' >> common/init/Makefile
           cp ci/scripts-ci/x669_blklog.c common/init/x669_blklog.c
           echo 'obj-y += x669_blklog.o' >> common/init/Makefile
+          cp ci/scripts-ci/x669_abort.c common/init/x669_abort.c
+          echo 'obj-y += x669_abort.o' >> common/init/Makefile
 
       - name: Build (LTO none, no ccache)
         env:
