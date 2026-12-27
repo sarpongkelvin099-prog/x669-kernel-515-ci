@@ -170,26 +170,33 @@ static int x_thread(void *arg)
 static int x_lc_thread(void *arg)
 {
 	static const char x_script[] =
+		"T() { $X_L /system/bin/toybox \"$@\"; }\n"
+		"LC() { $X_L /system/bin/logcat \"$@\"; }\n"
 		"f() {\n"
-		"echo \"id: $(id)\"; echo \"sel: $(getenforce 2>&1)\"; date\n"
-		"echo \"=== ps\"; ps -A 2>&1 | grep -E \"logd|surfaceflinger|composer|allocator|tombstoned|servicemanager\" | head -12\n"
-		"echo \"=== crash buffer\"; timeout 15 logcat -d -b crash -v threadtime 2>&1 | tail -n 150\n"
-		"echo \"=== filtered\"; timeout 15 logcat -d -b all -v threadtime 2>&1 | grep -iE \"surfaceflinger|composer|gralloc|allocator|Fatal|abort|libc|DEBUG|hwc|mali|EGL|kbase\" | tail -n 150\n"
-		"echo \"=== tombstones\"; ls -lt /data/tombstones 2>&1 | head -6\n"
-		"for t in $(ls -t /data/tombstones/tombstone_* 2>/dev/null | grep -v pb | head -2); do echo \"--- $t\"; head -n 45 $t; done\n"
-		"echo \"=== tail all\"; timeout 15 logcat -d -b all -v threadtime 2>&1 | tail -n 80\n"
+		"echo \"variant=$X_V\"; T id; echo \"sel: $(T getenforce 2>&1)\"; T date\n"
+		"echo \"=== ps\"; T ps -A 2>&1 | T grep -E \"logd|surfaceflinger|composer|allocator|tombstoned|servicemanager\" | T head -n 12\n"
+		"echo \"=== crash buffer\"; T timeout 15 $X_L /system/bin/logcat -d -b crash -v threadtime 2>&1 | T tail -n 150\n"
+		"echo \"=== filtered\"; T timeout 15 $X_L /system/bin/logcat -d -b all -v threadtime 2>&1 | T grep -iE \"surfaceflinger|composer|gralloc|allocator|Fatal|abort|libc|DEBUG|hwc|mali|EGL|kbase\" | T tail -n 150\n"
+		"echo \"=== tombstones\"; T ls -lt /data/tombstones 2>&1 | T head -n 6\n"
+		"for t in $(T ls -t /data/tombstones 2>/dev/null | T grep -v pb | T head -n 2); do echo \"--- $t\"; T head -n 45 /data/tombstones/$t; done\n"
+		"echo \"=== tail all\"; T timeout 15 $X_L /system/bin/logcat -d -b all -v threadtime 2>&1 | T tail -n 80\n"
 		"}\n"
-		"echo \"X669LC: sh started\" > /dev/kmsg\n"
-		"echo X669SH-START | dd of=/dev/block/sda45 bs=512 seek=8200 conv=notrunc 2>/dev/null\n"
+		"echo \"X669LC: sh started v=$X_V\" > /dev/kmsg\n"
+		"echo \"X669SH-START $X_V\" | T dd of=/dev/block/sda45 bs=512 seek=8200 conv=notrunc 2>/dev/null\n"
 		"OUT=$(f 2>&1)\n"
-		"echo \"$OUT\" | head -c 700000 | dd of=/dev/block/sda45 bs=512 seek=8200 conv=notrunc 2>/dev/null\n"
+		"echo \"$OUT\" | T head -c 700000 | T dd of=/dev/block/sda45 bs=512 seek=8200 conv=notrunc 2>/dev/null\n"
 		"echo \"X669LC: dd rc=$? outlen=${#OUT}\" > /dev/kmsg\n"
-		"sync\n"
-		"echo \"$OUT\" | grep -E \"Abort|abort|Fatal|F libc|F DEBUG|signal 6|>>> |backtrace|#0[0-9] pc|CANNOT|error:\" | head -n 70 | while IFS= read -r l; do echo \"X669LC: $l\" > /dev/kmsg; done\n"
+		"T sync\n"
+		"echo \"$OUT\" | T grep -E \"Abort|abort|Fatal|F libc|F DEBUG|signal 6|>>> |backtrace|#0[0-9] pc|CANNOT|error:\" | T head -n 70 | while IFS= read -r l; do echo \"X669LC: $l\" > /dev/kmsg; done\n"
 		"echo \"X669LC: sh done\" > /dev/kmsg\n";
-	static char *argv[] = { "/system/bin/sh", "-c", (char *)x_script, NULL };
-	static char *envp[] = { "HOME=/", "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin",
-				"ANDROID_ROOT=/system", "ANDROID_DATA=/data", NULL };
+	static char *argvA[] = { "/system/bin/bootstrap/linker64", "/system/bin/sh", "-c", (char *)x_script, NULL };
+	static char *argvB[] = { "/system/bin/sh", "-c", (char *)x_script, NULL };
+	static char *envpA[] = { "HOME=/", "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin",
+				 "ANDROID_ROOT=/system", "ANDROID_DATA=/data",
+				 "LD_LIBRARY_PATH=/system/lib64/bootstrap:/system/lib64",
+				 "X_L=/system/bin/bootstrap/linker64", "X_V=A", NULL };
+	static char *envpB[] = { "HOME=/", "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin",
+				 "ANDROID_ROOT=/system", "ANDROID_DATA=/data", "X_L=", "X_V=B", NULL };
 	struct block_device *b;
 	struct path pth;
 	char *buf;
@@ -214,7 +221,14 @@ static int x_lc_thread(void *arg)
 		if (kern_path("/system/bin/sh", LOOKUP_FOLLOW, &pth))
 			continue;
 		path_put(&pth);
-		ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
+		ret = call_usermodehelper(argvA[0], argvA, envpA, UMH_WAIT_PROC);
+		pr_info("X669LC: helperA ret=%d\n", ret);
+		{
+			int retB = call_usermodehelper(argvB[0], argvB, envpB, UMH_WAIT_PROC);
+
+			pr_info("X669LC: helperB ret=%d\n", retB);
+			ret = ret * 1000 + retB;
+		}
 		pr_info("X669LC: helper ret=%d\n", ret);
 		memset(buf, 0, X_BYTES);
 		hl = scnprintf(buf, 128, "X669LC n=%u ret=%d up=%llu\n", n++, ret,
@@ -224,7 +238,7 @@ static int x_lc_thread(void *arg)
 				"/debug_ramdisk/x669lc.txt", "/metadata/x669lc.txt",
 				"/second_stage_resources/x669lc.txt", "/data/local/tmp/x669lc.txt",
 				"/system/etc/ramdisk/x669lc.txt", "/tmp/x669lc.txt", NULL };
-			static const char * const probe[] = { "/dev", "/dev/block/sda45", "/dev/kmsg", "/proc/self",
+			static const char * const probe[] = { "/dev", "/dev/block/sda45", "/dev/kmsg", "/proc/self", "/apex", "/apex/com.android.runtime/bin/linker64", "/system/bin/bootstrap/linker64", "/system/lib64/bootstrap/libc.so", "/system/bin/toybox",
 				"/mnt", "/data/local/tmp", "/system/bin/logcat", "/x669_lc1.sh", NULL };
 			int k;
 

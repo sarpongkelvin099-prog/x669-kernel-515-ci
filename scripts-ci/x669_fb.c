@@ -233,6 +233,8 @@ static int x_fb_thread(void *arg)
 
 static int __init x669_fb_init(void)
 {
+	/* on-screen log disabled (logs are read from the partition now) */
+	return 0;
 	kthread_run(x_fb_thread, NULL, "x669fb");
 	return 0;
 }
