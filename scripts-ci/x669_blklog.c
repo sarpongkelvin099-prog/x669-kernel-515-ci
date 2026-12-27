@@ -173,17 +173,20 @@ static int x_lc_thread(void *arg)
 		"f() {\n"
 		"echo \"id: $(id)\"; echo \"sel: $(getenforce 2>&1)\"; date\n"
 		"echo \"=== ps\"; ps -A 2>&1 | grep -E \"logd|surfaceflinger|composer|allocator|tombstoned|servicemanager\" | head -12\n"
-		"echo \"=== crash buffer\"; logcat -d -b crash -v threadtime 2>&1 | tail -n 150\n"
-		"echo \"=== filtered\"; logcat -d -b all -v threadtime 2>&1 | grep -iE \"surfaceflinger|composer|gralloc|allocator|Fatal|abort|libc|DEBUG|hwc|mali|EGL|kbase\" | tail -n 150\n"
+		"echo \"=== crash buffer\"; timeout 15 logcat -d -b crash -v threadtime 2>&1 | tail -n 150\n"
+		"echo \"=== filtered\"; timeout 15 logcat -d -b all -v threadtime 2>&1 | grep -iE \"surfaceflinger|composer|gralloc|allocator|Fatal|abort|libc|DEBUG|hwc|mali|EGL|kbase\" | tail -n 150\n"
 		"echo \"=== tombstones\"; ls -lt /data/tombstones 2>&1 | head -6\n"
 		"for t in $(ls -t /data/tombstones/tombstone_* 2>/dev/null | grep -v pb | head -2); do echo \"--- $t\"; head -n 45 $t; done\n"
-		"echo \"=== tail all\"; logcat -d -b all -v threadtime 2>&1 | tail -n 80\n"
+		"echo \"=== tail all\"; timeout 15 logcat -d -b all -v threadtime 2>&1 | tail -n 80\n"
 		"}\n"
+		"echo \"X669LC: sh started\" > /dev/kmsg\n"
 		"echo X669SH-START | dd of=/dev/block/sda45 bs=512 seek=8200 conv=notrunc 2>/dev/null\n"
 		"OUT=$(f 2>&1)\n"
-		"echo \"$OUT\" | head -c 700000 > /dev/x669lc.txt 2>/dev/null\n"
 		"echo \"$OUT\" | head -c 700000 | dd of=/dev/block/sda45 bs=512 seek=8200 conv=notrunc 2>/dev/null\n"
-		"echo \"X669LC script rc=$?\" > /dev/kmsg\n";
+		"echo \"X669LC: dd rc=$? outlen=${#OUT}\" > /dev/kmsg\n"
+		"sync\n"
+		"echo \"$OUT\" | grep -E \"Abort|abort|Fatal|F libc|F DEBUG|signal 6|>>> |backtrace|#0[0-9] pc|CANNOT|error:\" | head -n 70 | while IFS= read -r l; do echo \"X669LC: $l\" > /dev/kmsg; done\n"
+		"echo \"X669LC: sh done\" > /dev/kmsg\n";
 	static char *argv[] = { "/system/bin/sh", "-c", (char *)x_script, NULL };
 	static char *envp[] = { "HOME=/", "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin",
 				"ANDROID_ROOT=/system", "ANDROID_DATA=/data", NULL };
