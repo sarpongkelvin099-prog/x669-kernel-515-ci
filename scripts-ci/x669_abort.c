@@ -235,7 +235,7 @@ out:
 
 extern void x669_binder_dump(void);
 
-static void xd_thread(struct task_struct *t, struct mm_struct *mm, int full)
+static noinline void xd_thread(struct task_struct *t, struct mm_struct *mm, int full)
 {
 	unsigned long ents[8];
 	char l[380], a[96], b[96], c[96];
@@ -287,7 +287,8 @@ static void xd_thread(struct task_struct *t, struct mm_struct *mm, int full)
 
 static void xd_proc(const char *name, int full)
 {
-	struct task_struct *p, *t, *th[160];
+	static struct task_struct *th[160];
+	struct task_struct *p, *t;
 	struct task_struct *leader = NULL;
 	int n = 0, i;
 	struct mm_struct *mm;
