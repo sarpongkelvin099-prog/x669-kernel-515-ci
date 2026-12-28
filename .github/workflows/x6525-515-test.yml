@@ -120,6 +120,7 @@ jobs:
           PYE
           python3 ci/scripts-ci/patch_ufs_stockdt.py common
           python3 ci/scripts-ci/patch_misc_stockdt.py common
+          python3 ci/scripts-ci/patch_binder_dump.py common
           python3 ci/scripts-ci/patch_mali_stockdt.py companion
           python3 ci/scripts-ci/patch_dmabuf_noprobe.py companion
           python3 ci/scripts-ci/patch_codec_efuse.py companion

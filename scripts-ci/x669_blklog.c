@@ -212,7 +212,7 @@ static int x_lc_thread(void *arg)
 	char *buf;
 	int last = -1, i;
 
-	buf = vzalloc(64 * 1024);
+	buf = vzalloc(512 * 1024);
 	if (!buf)
 		return 0;
 	while (!(b = x_find()))
@@ -225,10 +225,10 @@ static int x_lc_thread(void *arg)
 		if (len == last)
 			continue;
 		last = len;
-		memset(buf, 0, 64 * 1024);
+		memset(buf, 0, 512 * 1024);
 		scnprintf(buf, 32, "X669ABRT1 len=%d\n", len);
-		memcpy(buf + 32, x669_abort_buf, min(len, 64 * 1024 - 32));
-		for (i = 0; i < 16; i++) {
+		memcpy(buf + 32, x669_abort_buf, min(len, 512 * 1024 - 32));
+		for (i = 0; i < 128; i++) {
 			struct buffer_head *bh = __getblk(b, 1280 + i, 4096);
 
 			if (!bh)

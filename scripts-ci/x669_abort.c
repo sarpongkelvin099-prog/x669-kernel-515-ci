@@ -4,6 +4,7 @@
  * on the user stack (bionic's abort message buffer usually lives there). */
 #include <linux/sched.h>
 #include <linux/sched/mm.h>
+#include <linux/sched/signal.h>
 #include <linux/mm.h>
 #include <linux/uaccess.h>
 #include <linux/dcache.h>
@@ -18,7 +19,7 @@
 #include <linux/timekeeping.h>
 #include <linux/export.h>
 
-#define XA_BUFSZ (64 * 1024)
+#define XA_BUFSZ (512 * 1024)
 char x669_abort_buf[XA_BUFSZ];
 int x669_abort_len;
 static DEFINE_SPINLOCK(xa_lock);
@@ -63,9 +64,8 @@ EXPORT_SYMBOL_GPL(x669_klog);
 
 static atomic_t xa_count __maybe_unused = ATOMIC_INIT(0);
 
-static void xa_vma(unsigned long addr, char *out, int len)
+static void xa_vma_mm(struct mm_struct *mm, unsigned long addr, char *out, int len)
 {
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
 
 	snprintf(out, len, "?");
@@ -91,6 +91,11 @@ static void xa_vma(unsigned long addr, char *out, int len)
 		}
 	}
 	mmap_read_unlock(mm);
+}
+
+static void xa_vma(unsigned long addr, char *out, int len)
+{
+	xa_vma_mm(current->mm, addr, out, len);
 }
 
 void x669_abort_report(int sig)
@@ -221,3 +226,134 @@ out:
 	kfree(buf);
 	kfree(line);
 }
+
+/* ---- proof dump: what is system_server doing / waiting for? ---- */
+#include <linux/kthread.h>
+#include <linux/delay.h>
+#include <linux/stacktrace.h>
+#include <linux/vmalloc.h>
+
+extern void x669_binder_dump(void);
+
+static void xd_thread(struct task_struct *t, struct mm_struct *mm, int full)
+{
+	unsigned long ents[8];
+	char l[380], a[96], b[96], c[96];
+	struct pt_regs *r;
+	unsigned long pc, fp, lr, sp;
+	int n, i, k, idle = 0;
+	u64 fr[2];
+	int len;
+
+	n = stack_trace_save_tsk(t, ents, ARRAY_SIZE(ents), 0);
+	len = scnprintf(l, sizeof(l), "XD tid=%d %s st=%c k:", t->pid, t->comm,
+			task_state_to_char(t));
+	for (i = 0; i < n && len < 300; i++) {
+		char sym[64];
+
+		snprintf(sym, sizeof(sym), "%pS", (void *)ents[i]);
+		if (strstr(sym, "binder_thread_read"))
+			idle = 1;
+		len += scnprintf(l + len, sizeof(l) - len, " %s", sym);
+	}
+	if (idle && !full) {
+		xa_log("XD tid=%d %s binder-idle\n", t->pid, t->comm);
+		return;
+	}
+	xa_log("%s\n", l);
+	if (!mm)
+		return;
+	r = task_pt_regs(t);
+	pc = r->pc;
+	if (compat_user_mode(r)) {
+		lr = r->regs[14]; fp = r->regs[11]; sp = r->regs[13];
+	} else {
+		lr = r->regs[30]; fp = r->regs[29]; sp = r->sp;
+	}
+	xa_vma_mm(mm, pc, a, sizeof(a));
+	xa_vma_mm(mm, lr, b, sizeof(b));
+	len = scnprintf(l, sizeof(l), "XD   u: pc=%s lr=%s sp=%lx |", a, b, sp);
+	for (k = 0; k < 7 && fp && !(fp & 7) && len < 330; k++) {
+		if (access_process_vm(t, fp, fr, sizeof(fr), FOLL_FORCE) != sizeof(fr))
+			break;
+		xa_vma_mm(mm, fr[1], c, sizeof(c));
+		len += scnprintf(l + len, sizeof(l) - len, " %s", c);
+		if (fr[0] <= fp)
+			break;
+		fp = fr[0];
+	}
+	xa_log("%s\n", l);
+}
+
+static void xd_proc(const char *name, int full)
+{
+	struct task_struct *p, *t, *th[160];
+	struct task_struct *leader = NULL;
+	int n = 0, i;
+	struct mm_struct *mm;
+
+	rcu_read_lock();
+	for_each_process(p) {
+		if (!strcmp(p->comm, name) && p->mm) {
+			leader = p;
+			get_task_struct(p);
+			break;
+		}
+	}
+	if (leader) {
+		for_each_thread(leader, t) {
+			if (n >= ARRAY_SIZE(th))
+				break;
+			get_task_struct(t);
+			th[n++] = t;
+		}
+	}
+	rcu_read_unlock();
+	if (!leader)
+		return;
+	mm = get_task_mm(leader);
+	xa_log("XD ==== %s pid=%d threads=%d up=%llu\n", name, leader->pid, n,
+	       (unsigned long long)ktime_get_boottime_seconds());
+	for (i = 0; i < n; i++) {
+		xd_thread(th[i], mm, full);
+		put_task_struct(th[i]);
+	}
+	if (mm)
+		mmput(mm);
+	put_task_struct(leader);
+}
+
+static void xd_ps(void)
+{
+	struct task_struct *p;
+
+	rcu_read_lock();
+	for_each_process(p)
+		xa_log("XP %d %s %c\n", p->pid, p->comm, task_state_to_char(p));
+	rcu_read_unlock();
+}
+
+static int xd_main(void *arg)
+{
+	static const int when[] = { 100, 125, 230 };
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(when); i++) {
+		while (ktime_get_boottime_seconds() < when[i])
+			msleep(1000);
+		xa_log("XD ######## dump %d at up=%llu\n", i,
+		       (unsigned long long)ktime_get_boottime_seconds());
+		if (!i)
+			xd_ps();
+		x669_binder_dump();
+		xd_proc("system_server", i == 0);
+	}
+	return 0;
+}
+
+static int __init x669_dump_init(void)
+{
+	kthread_run(xd_main, NULL, "x669dump");
+	return 0;
+}
+late_initcall(x669_dump_init);
