@@ -65,3 +65,16 @@ def q(t):
     return t
 rw(d + 'ufs-sprd-qogirl6.c', q)
 print('ufs stock-dt patch applied')
+
+# 5.15 hibern8 exit fails every few seconds on this board ("pwr ctrl cmd 0x18 failed upmcrs:0x2" ->
+# hw reset, ~70 resets in 5 min; stock 5.4 has none): keep the link active (no h8 on clock gating,
+# no runtime suspend) so system_server isn't stalled by repeated UFS resets.
+def nohb(t):
+    a = '\thba->caps |= UFSHCD_CAP_CLK_GATING | UFSHCD_CAP_CRYPTO |\n\t\t     UFSHCD_CAP_WB_EN | UFSHCD_CAP_HIBERN8_WITH_CLK_GATING;\n'
+    assert a in t
+    t = t.replace(a, '\thba->caps |= UFSHCD_CAP_CRYPTO | UFSHCD_CAP_WB_EN;\n\tpm_runtime_forbid(hba->dev);\n', 1)
+    if '#include <linux/pm_runtime.h>' not in t:
+        t = t.replace('#include <linux/', '#include <linux/pm_runtime.h>\n#include <linux/', 1)
+    return t
+rw(d + 'ufs-sprd-qogirl6.c', nohb)
+print('ufs: hibern8/clock-gating/runtime-pm disabled')
