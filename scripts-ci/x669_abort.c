@@ -348,6 +348,8 @@ static int xd_main(void *arg)
 			xd_ps();
 		x669_binder_dump();
 		xd_proc("system_server", i == 0);
+		xd_proc("audio.service", 0);
+		xd_proc("audioserver", 0);
 	}
 	return 0;
 }
