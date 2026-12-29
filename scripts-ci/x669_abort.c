@@ -335,24 +335,26 @@ static void xd_ps(void)
 }
 
 #include <linux/umh.h>
+#include <drm/drm_print.h>
 /* run logcat/getprop/dumpsys from userspace and park the result in
  * init_boot_b MiB 4 (blocks 1024..1279, unused by the kernel loggers) */
 static void xd_logcat(void)
 {
 	static char *argv[] = { "/system/bin/sh", "-c",
-		"F=/data/local/tmp/x669lc.txt; "
-		"{ getprop | grep -E 'sys\\.|init\\.svc\\.|dev\\.|service\\.|ro\\.boottime\\.'; "
-		"echo ===WINDOW; timeout 10 dumpsys window | grep -iE 'bootanim|mSystemBooted|mDisplayEnabled|keyguard|mDrawState|mBootAnimationStopped' | head -40; "
-		"echo ===LOGCAT; logcat -b all -d -v threadtime '*:W' ActivityManager:I WindowManager:I SystemServer:I BootAnimation:I; } > $F 2>&1; "
-		"{ echo X669LC1; tail -c 1040000 $F; } | "
-		"dd of=/dev/block/by-name/init_boot_b bs=1M seek=4 conv=notrunc 2>/dev/null; sync; rm -f $F",
+		"{ echo '===PROPS'; getprop | grep -E 'sys\\.|init\\.svc\\.|dev\\.|service\\.|ro\\.boottime\\.'; "
+		"echo '===WINDOW'; timeout 10 dumpsys window | grep -iE 'bootanim|mSystemBooted|mDisplayEnabled|keyguard|mDrawState|mBootAnimationStopped' | head -40; "
+		"echo '===LOGCAT'; logcat -b all -d -v threadtime '*:W' SurfaceFlinger:I HWComposer:I BootAnimation:I ActivityManager:I WindowManager:I SystemServer:I | "
+		"grep -aiE 'surfaceflinger|hwcomposer|composer|drm|gralloc|display|bootanim|vsync|HWC|sprd|WindowManager|ActivityManager|FATAL|SystemServer|Watchdog|crtc|atomic' | head -500; } 2>&1 | "
+		"while IFS= read -r l; do echo \"LC: $l\" > /dev/kmsg; done",
 		NULL };
 	static char *envp[] = { "HOME=/", "ANDROID_ROOT=/system",
 		"ANDROID_DATA=/data",
 		"PATH=/system/bin:/system/xbin:/vendor/bin:/apex/com.android.runtime/bin",
 		NULL };
-	int r = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
+	int r;
 
+	xa_log("XD logcat helper start\n");
+	r = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
 	xa_log("XD logcat helper ret=%d\n", r);
 }
 
@@ -360,6 +362,10 @@ static int xd_main(void *arg)
 {
 	static const int when[] = { 100, 125, 230 };
 	int i;
+
+	while (ktime_get_boottime_seconds() < 45)
+		msleep(500);
+	__drm_debug = 0;
 
 	for (i = 0; i < ARRAY_SIZE(when); i++) {
 		while (ktime_get_boottime_seconds() < when[i])

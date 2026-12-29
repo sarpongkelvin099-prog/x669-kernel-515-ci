@@ -18,7 +18,7 @@ static const void *x669_lcd_prop(struct device_node *n, const char *a,
 	v = of_get_property(n, b, len);
 	if (v)
 		return v;
-	c = of_get_child_by_name(n, "lcm@0");
+	c = of_get_child_by_name(n, "lcm");
 	if (c) {
 		v = of_get_property(c, b, len);
 		of_node_put(c);
