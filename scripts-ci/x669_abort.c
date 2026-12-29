@@ -363,7 +363,7 @@ static int xd_main(void *arg)
 	static const int when[] = { 100, 125, 230 };
 	int i;
 
-	while (ktime_get_boottime_seconds() < 45)
+	while (ktime_get_boottime_seconds() < 100)
 		msleep(500);
 	__drm_debug = 0;
 
