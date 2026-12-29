@@ -25,5 +25,8 @@ new = '''	pr_info("%s,of_genpd_add_provider_simple ret = %d\\n", __func__, ret);
 '''
 assert s.count(old) == 1
 s = s.replace(old, new)
+old = "\t\tmbox_chan_txdone(g_agdsp_mboxchan, 0);\n"
+assert s.count(old) == 1
+s = s.replace(old, "\t\tif (g_agdsp_mboxchan)\n\t\t\tmbox_chan_txdone(g_agdsp_mboxchan, 0);\n")
 open(p, "w").write(s)
 print("agdsp_pd: match unisoc,agdsp-access + permanent power-on")
