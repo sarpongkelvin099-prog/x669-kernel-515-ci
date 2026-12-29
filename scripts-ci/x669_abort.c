@@ -334,6 +334,28 @@ static void xd_ps(void)
 	rcu_read_unlock();
 }
 
+#include <linux/umh.h>
+/* run logcat/getprop/dumpsys from userspace and park the result in
+ * init_boot_b MiB 4 (blocks 1024..1279, unused by the kernel loggers) */
+static void xd_logcat(void)
+{
+	static char *argv[] = { "/system/bin/sh", "-c",
+		"F=/data/local/tmp/x669lc.txt; "
+		"{ getprop | grep -E 'sys\\.|init\\.svc\\.|dev\\.|service\\.|ro\\.boottime\\.'; "
+		"echo ===WINDOW; timeout 10 dumpsys window | grep -iE 'bootanim|mSystemBooted|mDisplayEnabled|keyguard|mDrawState|mBootAnimationStopped' | head -40; "
+		"echo ===LOGCAT; logcat -b all -d -v threadtime '*:W' ActivityManager:I WindowManager:I SystemServer:I BootAnimation:I; } > $F 2>&1; "
+		"{ echo X669LC1; tail -c 1040000 $F; } | "
+		"dd of=/dev/block/by-name/init_boot_b bs=1M seek=4 conv=notrunc 2>/dev/null; sync; rm -f $F",
+		NULL };
+	static char *envp[] = { "HOME=/", "ANDROID_ROOT=/system",
+		"ANDROID_DATA=/data",
+		"PATH=/system/bin:/system/xbin:/vendor/bin:/apex/com.android.runtime/bin",
+		NULL };
+	int r = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
+
+	xa_log("XD logcat helper ret=%d\n", r);
+}
+
 static int xd_main(void *arg)
 {
 	static const int when[] = { 100, 125, 230 };
@@ -351,6 +373,7 @@ static int xd_main(void *arg)
 		xd_proc("audio.service", 0);
 		xd_proc("audioserver", 0);
 	}
+	xd_logcat();
 	return 0;
 }
 
