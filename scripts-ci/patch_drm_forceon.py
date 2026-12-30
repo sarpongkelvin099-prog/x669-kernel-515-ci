@@ -3,7 +3,7 @@ p = sys.argv[1] + "/bsp/modules/kernel5.15/display/dispc/sprd_drm.c"
 s = open(p).read()
 
 s = s.replace("#include <drm/drm_atomic_helper.h>\n",
-              "#include <drm/drm_atomic.h>\n#include <drm/drm_atomic_helper.h>\n#include <drm/drm_modeset_lock.h>\n", 1)
+              "#include <drm/drm_atomic.h>\n#include <drm/drm_atomic_uapi.h>\n#include <drm/drm_atomic_helper.h>\n#include <drm/drm_modeset_lock.h>\n", 1)
 
 helper = r'''
 /*
