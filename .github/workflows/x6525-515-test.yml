@@ -128,6 +128,7 @@ jobs:
           python3 ci/scripts-ci/patch_agdsp_pd.py companion
           python3 ci/scripts-ci/patch_panel_stockdt.py companion
           python3 ci/scripts-ci/patch_drmtrace.py common companion
+          python3 ci/scripts-ci/patch_drmfb.py common companion
           cp ci/scripts-ci/x669_fb.c common/init/x669_fb.c
           echo 'obj-y += x669_fb.o' >> common/init/Makefile
           cp ci/scripts-ci/x669_blklog.c common/init/x669_blklog.c
