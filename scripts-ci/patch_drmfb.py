@@ -7,7 +7,9 @@ for f in ("drivers/gpu/drm/drm_framebuffer.c",
     # after the last #include, redirect DRM_DEBUG_KMS to pr_info
     last = [m.end() for m in re.finditer(r'^#include .*\n', s, re.M)][-1]
     hook = ('\n#undef DRM_DEBUG_KMS\n'
-            '#define DRM_DEBUG_KMS(fmt, ...) pr_info("X669KMS %s: " fmt, __func__, ##__VA_ARGS__)\n')
+            '#define DRM_DEBUG_KMS(fmt, ...) pr_info("X669KMS %s: " fmt, __func__, ##__VA_ARGS__)\n'
+            '#undef drm_dbg_kms\n'
+            '#define drm_dbg_kms(drm, fmt, ...) pr_info("X669KMS %s: " fmt, __func__, ##__VA_ARGS__)\n')
     s = s[:last] + hook + s[last:]
     open(p, "w").write(s)
 p = comp + "/bsp/modules/kernel5.15/display/dispc/sprd_drm.c"
